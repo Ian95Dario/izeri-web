@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Izeri — Conversaciones sin barreras</title>
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./guest.css" />
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-logo" src="./logo.png" alt="Izeri" />
+      <span class="dot" id="statusDot"></span>
+      <div>
+        <h1>Izeri</h1>
+        <small>Conversaciones sin barreras</small>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="meetingTimerBadge" class="pill pill-timer" title="Tiempo transcurrido de la reunión">⏱️ 00:00</span>
+      <span id="recBadge" class="pill pill-rec" style="display:none" title="Grabación en curso">🔴 REC</span>
+      <span id="connBadge" class="pill">Sin conectar</span>
+      <span id="roomBadge" class="pill">Sala: -</span>
+      <button id="btnOpenJoin" class="btn subtle-pill-btn" type="button">Conectar / Código</button>
+      <button id="btnLeave" class="btn danger-btn" type="button" disabled>Salir</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stage" id="stageSection" data-layout="auto">
+      <div id="spotlightBanner" class="spotlight-banner" style="display:none">
+        <span id="spotlightBannerText">⭐ Participante destacado para toda la sala</span>
+        <button id="btnClearSpotlight" class="btn subtle-btn" type="button">Quitar destacado</button>
+      </div>
+      <div id="countdownBanner" class="countdown-banner hidden">
+        <span id="countdownBannerText">⏳ 05:00</span>
+        <button id="btnStopCountdown" class="btn subtle-btn" type="button" style="display:none">✕ Detener</button>
+      </div>
+      <div id="modQuickBar" class="mod-quick-bar hidden">
+        <button id="btnMuteAll" class="btn subtle-btn" type="button" title="Silenciar micrófonos de toda la sala">🔇
+          Silenciar a todos</button>
+        <button id="btnRoomLockToggle" class="btn subtle-btn" type="button"
+          title="Bloquear o permitir nuevas entradas a la sala">🔓 Candado: Abierta</button>
+        <div class="mod-countdown-group">
+          <select id="countdownMinutesSelect" title="Duración de cuenta regresiva compartida">
+            <option value="5">⏳ 5 min</option>
+            <option value="10">⏳ 10 min</option>
+            <option value="15">⏳ 15 min</option>
+            <option value="30">⏳ 30 min</option>
+          </select>
+          <button id="btnStartCountdown" class="btn subtle-btn" type="button">Iniciar</button>
+        </div>
+      </div>
+      <div id="videoGrid" class="video-grid">
+        <div class="video-card" id="localCard">
+          <video id="localVideo" autoplay playsinline muted></video>
+          <div id="localAvatar" class="video-placeholder">
+            <div id="localAvatarCircle" class="avatar-circle">IN</div>
+            <div id="localCamStatus" class="avatar-status">Cámara apagada</div>
+            <button id="btnQuickCam" class="btn subtle-btn" type="button">Encender cámara</button>
+          </div>
+          <div class="mic-meter">
+            <div id="localMicBar" class="mic-meter-bar"></div>
+          </div>
+          <div id="localHandBadge" class="hand-badge" style="display:none">✋ Mano</div>
+          <div class="peer-mod-bar" id="localModBar">
+            <button id="btnLocalSpotlight" class="mod-icon-btn" type="button"
+              title="Destacar tu cámara para toda la sala">⭐</button>
+          </div>
+          <div class="video-label">
+            <div class="video-label-left">
+              <span id="localLabel">Tú (Invitado)</span>
+              <span class="tag">Web</span>
+              <span class="tag mod" id="localModTag" style="display:none">🛡️ MOD</span>
+              <span id="localSignalBars" class="sig-bars sig-good" title="Tu señal"><i class="b1"></i><i
+                  class="b2"></i><i class="b3"></i></span>
+            </div>
+            <span id="localMicIcon" class="mic-badge" title="Micrófono apagado">🔇</span>
+          </div>
+        </div>
+
+        <div class="video-card screen-card is-compact" id="localScreenCard" style="display:none">
+          <div class="screen-compact-bar">
+            <div class="screen-compact-left">
+              <span class="tag host">En vivo</span>
+              <span>Estás compartiendo tu pantalla</span>
+            </div>
+            <div class="screen-compact-actions">
+              <button id="btnToggleLocalPreview" class="btn" type="button">Ver vista previa</button>
+              <button id="btnCompactStopShare" class="btn danger-btn" type="button">Dejar de compartir</button>
+            </div>
+          </div>
+          <div class="screen-viewport">
+            <video id="localScreenVideo" autoplay playsinline muted></video>
+            <canvas id="localScreenCanvas" class="screen-annot-canvas"></canvas>
+          </div>
+          <div class="video-label">
+            <span>Tu pantalla compartida</span>
+            <div class="screen-label-actions">
+              <button id="btnCollapseLocalPreview" class="btn" type="button">Vista compacta</button>
+              <span class="tag host">En vivo</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="video-card screen-card whiteboard-card" id="whiteboardCard" style="display:none">
+          <div class="wb-toolbar">
+            <div class="wb-group wb-tools">
+              <button class="screen-tool-btn wb-tool active" data-wb-tool="pen" type="button" title="Lápiz">✏️
+                Lápiz</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="highlighter" type="button"
+                title="Resaltador">🖍️</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="eraser" type="button" title="Borrador">🧹</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="text" type="button"
+                title="Texto (clic para escribir)">T</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="line" type="button" title="Línea">─</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="arrow" type="button" title="Flecha">➔</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="rect" type="button" title="Rectángulo">□</button>
+              <button class="screen-tool-btn wb-tool" data-wb-tool="circle" type="button" title="Círculo">○</button>
+            </div>
+            <div class="wb-group wb-style">
+              <button class="wb-color active" data-color="#0f172a" type="button" title="Negro"
+                style="background:#0f172a"></button>
+              <button class="wb-color" data-color="#ffffff" type="button" title="Blanco"
+                style="background:#ffffff"></button>
+              <button class="wb-color" data-color="#2563eb" type="button" title="Azul"
+                style="background:#2563eb"></button>
+              <button class="wb-color" data-color="#dc2626" type="button" title="Rojo"
+                style="background:#dc2626"></button>
+              <button class="wb-color" data-color="#16a34a" type="button" title="Verde"
+                style="background:#16a34a"></button>
+              <button class="wb-color" data-color="#ea580c" type="button" title="Naranja"
+                style="background:#ea580c"></button>
+              <button class="wb-color" data-color="#9333ea" type="button" title="Morado"
+                style="background:#9333ea"></button>
+              <select id="wbSize" class="wb-select" title="Grosor del trazo">
+                <option value="2.5">Fino</option>
+                <option value="5" selected>Medio</option>
+                <option value="10">Grueso</option>
+                <option value="18">Extra</option>
+              </select>
+              <select id="wbBg" class="wb-select" title="Fondo de pizarra">
+                <option value="white">Blanco</option>
+                <option value="grid">Cuadrícula</option>
+                <option value="dots">Puntos</option>
+                <option value="dark">Oscuro</option>
+              </select>
+              <button id="btnWbImage" class="screen-tool-btn" type="button"
+                title="Insertar imagen (o pega con Ctrl+V)">🖼️</button>
+              <input id="wbImageInput" type="file" accept="image/*" style="display:none" />
+            </div>
+            <div class="wb-group wb-actions">
+              <button id="btnWbUndo" class="screen-tool-btn" type="button" title="Deshacer (Ctrl+Z)">↩️</button>
+              <button id="btnWbRedo" class="screen-tool-btn" type="button" title="Rehacer (Ctrl+Y)">↪️</button>
+              <div class="wb-pages" title="Páginas de la pizarra">
+                <button id="btnWbPrevPage" class="screen-tool-btn" type="button" title="Página anterior">◀</button>
+                <span id="wbPageLabel" class="wb-page-label">1 / 1</span>
+                <button id="btnWbNextPage" class="screen-tool-btn" type="button" title="Página siguiente">▶</button>
+                <button id="btnWbAddPage" class="screen-tool-btn" type="button" title="Nueva página">+</button>
+              </div>
+              <button id="btnWbLock" class="screen-tool-btn" type="button" title="Estado de bloqueo de edición">🔓
+                Todos</button>
+              <button id="btnWbClear" class="screen-tool-btn" type="button" title="Limpiar página actual">🗑️</button>
+              <button id="btnWbSave" class="screen-tool-btn" type="button" title="Descargar PNG">💾</button>
+              <button id="btnWbFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
+              <button id="btnWbClose" class="screen-tool-btn" type="button" title="Cerrar pizarra">✕</button>
+            </div>
+          </div>
+          <div class="wb-canvas-wrap" id="wbCanvasWrap">
+            <canvas id="wbBgCanvas" width="1280" height="720"></canvas>
+            <canvas id="wbDrawCanvas" width="1280" height="720"></canvas>
+            <canvas id="wbCursorCanvas" width="1280" height="720"></canvas>
+            <input id="wbTextInput" class="wb-text-input" type="text" maxlength="120"
+              placeholder="Escribe y pulsa Enter…" style="display:none" />
+          </div>
+          <div class="wb-footer">
+            <span id="wbStatusNote">Pizarra colaborativa · Pega imágenes con Ctrl+V</span>
+            <span id="wbLockBadge" class="tag host">En vivo</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="captionBar" class="caption-bar" style="display:none" aria-live="polite">
+        <div id="captionLinesWrap" class="caption-lines-wrap"></div>
+        <div class="caption-bar-actions">
+          <button id="btnToggleTranscript" class="btn subtle-btn caption-transcript-btn" type="button"
+            title="Ver transcripción completa de la llamada">📜 Transcripción (0)</button>
+        </div>
+      </div>
+
+      <div id="transcriptPanel" class="card transcript-panel hidden" aria-label="Transcripción en vivo">
+        <div class="transcript-header">
+          <span>📜 Transcripción de la llamada</span>
+          <div class="transcript-actions">
+            <button id="btnCopyTranscript" class="btn subtle-btn" type="button">📋 Copiar</button>
+            <button id="btnDownloadTranscript" class="btn subtle-btn" type="button">💾 Descargar .txt</button>
+            <button id="btnCloseTranscript" class="icon-close-btn" type="button" aria-label="Cerrar">✕</button>
+          </div>
+        </div>
+        <div id="transcriptBody" class="transcript-body">
+          <div class="list-empty">Aún no hay texto transcrito. Activa Subtítulos y habla para registrar aquí la conversación.</div>
+        </div>
+      </div>
+
+      <details id="dockDetails" class="card collapsible-card dock-card" open>
+        <summary class="card-summary">
+          <span>Controles de llamada</span>
+          <span id="dockSummaryState" class="dock-summary-state"></span>
+        </summary>
+        <div class="card-body">
+          <div class="control-dock">
+            <div class="dock-row dock-row-primary">
+              <div class="dock-group" aria-label="Audio, cámara y pantalla">
+                <button id="btnMic" class="dock-btn is-muted" type="button">
+                  <span>🎙️</span>
+                  <span id="btnMicLabel">Activar mic</span>
+                </button>
+                <button id="btnCam" class="dock-btn is-muted" type="button">
+                  <span>📷</span>
+                  <span id="btnCamLabel">Encender cámara</span>
+                </button>
+                <button id="btnScreen" class="dock-btn" type="button">
+                  <span>🖥️</span>
+                  <span id="btnScreenLabel">Compartir pantalla</span>
+                </button>
+                <label class="dock-toggle" title="Incluir audio de pestaña o sistema">
+                  <input id="chkShareAudio" type="checkbox" />
+                  <span>🔊 Audio</span>
+                </label>
+              </div>
+
+              <span class="dock-sep" aria-hidden="true"></span>
+
+              <div class="dock-group" aria-label="Participación y herramientas en vivo">
+                <button id="btnRaiseHand" class="dock-btn" type="button" title="Levantar o bajar la mano">
+                  <span>✋</span>
+                  <span id="btnRaiseHandLabel">Levantar mano</span>
+                </button>
+                <div class="reaction-picker-wrap">
+                  <button id="btnReactToggle" class="dock-btn" type="button" title="Enviar reacción flotante">
+                    <span>😊</span>
+                    <span>Reacción</span>
+                  </button>
+                  <div id="reactionTray" class="reaction-tray hidden" role="menu" aria-label="Reacciones">
+                    <div id="reactionPresetBtns" class="reaction-preset-btns">
+                      <button class="react-emoji-btn" data-emoji="👍" type="button">👍</button>
+                      <button class="react-emoji-btn" data-emoji="👏" type="button">👏</button>
+                      <button class="react-emoji-btn" data-emoji="❤️" type="button">❤️</button>
+                      <button class="react-emoji-btn" data-emoji="😂" type="button">😂</button>
+                      <button class="react-emoji-btn" data-emoji="🎉" type="button">🎉</button>
+                      <button class="react-emoji-btn" data-emoji="🙏" type="button">🙏</button>
+                    </div>
+                    <button id="btnReactMore" class="react-more-btn" type="button"
+                      title="Más reacciones y editar predeterminadas">+</button>
+                  </div>
+                  <div id="reactionMorePopover" class="reaction-more-popover hidden" role="dialog"
+                    aria-label="Más reacciones y personalizar predeterminadas">
+                    <div class="react-pop-head">
+                      <span class="react-pop-title">Reacciones</span>
+                      <span id="reactProfileBadge" class="react-profile-badge">Perfil local</span>
+                      <button id="btnCloseReactMore" class="icon-close-btn" type="button" aria-label="Cerrar">✕</button>
+                    </div>
+                    <div class="react-pop-section-head">
+                      <span>Explorar por tema</span>
+                      <span id="reactPickerHint" class="react-pop-hint">Toca para enviar</span>
+                    </div>
+                    <div class="react-theme-nav">
+                      <button id="btnReactThemePrev" class="react-theme-arrow" type="button" title="Temas anteriores"
+                        aria-label="Temas anteriores">‹</button>
+                      <div id="reactThemeTabs" class="react-theme-tabs" role="tablist" aria-label="Temas de reacciones">
+                      </div>
+                      <button id="btnReactThemeNext" class="react-theme-arrow" type="button" title="Más temas"
+                        aria-label="Más temas">›</button>
+                    </div>
+                    <div id="reactCatalogGrid" class="react-catalog-grid"></div>
+                    <div class="react-custom-row">
+                      <input id="reactCustomInput" type="text" maxlength="16" placeholder="Otro emoji..." />
+                      <button id="btnReactCustomAction" class="btn primary react-compact-btn"
+                        type="button">Enviar</button>
+                    </div>
+                    <div class="react-presets-panel">
+                      <div class="react-pop-section-head">
+                        <span id="reactPresetsTitle">Predeterminadas (6/6)</span>
+                        <button id="btnToggleReactEdit" class="btn subtle react-compact-btn" type="button">✏️
+                          Editar</button>
+                      </div>
+                      <div id="reactPresetSlots" class="react-presets-bar"></div>
+                      <div id="reactEditActions" class="react-edit-actions hidden">
+                        <button id="btnReactReset" class="btn subtle react-compact-btn" type="button">Restaurar</button>
+                        <button id="btnReactCancel" class="btn subtle react-compact-btn" type="button">Cancelar</button>
+                        <button id="btnReactSaveProfile" class="btn primary react-compact-btn" type="button">💾 Guardar en
+                          perfil</button>
+                      </div>
+                      <div id="reactSaveStatus" class="react-save-status hidden"></div>
+                    </div>
+                  </div>
+                </div>
+                <button id="btnWhiteboard" class="dock-btn" type="button" title="Abrir o cerrar pizarra colaborativa">
+                  <span>🎨</span>
+                  <span id="btnWhiteboardLabel">Pizarra</span>
+                </button>
+                <button id="btnCaptions" class="dock-btn" type="button" title="Subtítulos en vivo y transcripción">
+                  <span>💬</span>
+                  <span id="btnCaptionsLabel">Subtítulos</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="dock-row dock-row-secondary">
+              <div class="dock-group" aria-label="Vista, grabación y ajustes">
+                <button id="btnLayout" class="dock-btn" type="button" title="Cambiar diseño de pantalla">
+                  <span>⊞</span>
+                  <span>Diseño</span>
+                </button>
+                <button id="btnPiP" class="dock-btn" type="button"
+                  title="Ventana flotante (Picture-in-Picture) del ponente o pantalla">
+                  <span>⧉</span>
+                  <span>Flotante</span>
+                </button>
+                <button id="btnRecord" class="dock-btn" type="button"
+                  title="Grabar reunión (cámaras, pantalla, pizarra y audio de todos)">
+                  <span>⏺️</span>
+                  <span id="btnRecordLabel">Grabar</span>
+                </button>
+                <button id="btnRecordPause" class="dock-btn" type="button" title="Pausar o reanudar grabación"
+                  style="display:none">
+                  <span>⏸️</span>
+                  <span id="btnRecordPauseLabel">Pausar</span>
+                </button>
+                <button id="btnSettings" class="dock-btn" type="button"
+                  title="Configuración de dispositivos, grabación, avisos y atajos">
+                  <span>⚙️</span>
+                  <span>Configuración</span>
+                </button>
+                <button id="btnUnlockAudio" class="btn primary" type="button" style="display:none">🔇 Activar
+                  sonido</button>
+              </div>
+
+              <div class="dock-secondary">
+                <div class="volume-master">
+                  <label for="masterVolume">🔊 <span id="masterVolumeVal">100%</span></label>
+                  <input id="masterVolume" type="range" min="0" max="100" value="100" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details id="chatDetails" class="card collapsible-card chat-stage-card" open>
+        <summary class="card-summary">
+          <span>Chat de la sala <span id="chatStageBadge" class="tab-badge" style="display:none">0</span></span>
+          <span class="chat-summary-tools">
+            <button id="btnChatAttach" class="btn subtle-btn" type="button"
+              title="Enviar archivo directo P2P (máx. 8 MB)">📎 Archivo</button>
+            <input id="chatFileInput" type="file" style="display:none" />
+            <button id="btnCreatePoll" class="btn subtle-btn" type="button" title="Crear encuesta en vivo">📊
+              Encuesta</button>
+            <button id="btnExportMinutes" class="btn subtle-btn" type="button"
+              title="Descargar acta (.md) con chat, encuestas y transcripción">📄 Acta</button>
+            <button id="btnExportAttendance" class="btn subtle-btn" type="button"
+              title="Descargar lista de asistencia (.csv)">📋 Asistencia</button>
+          </span>
+        </summary>
+        <div class="card-body">
+          <div id="pollComposer" class="poll-composer hidden">
+            <input id="pollQuestionIn" type="text" maxlength="120" placeholder="Pregunta de la encuesta..." />
+            <input id="pollOptionsIn" type="text" maxlength="200"
+              placeholder="Opciones separadas por coma (ej. Sí, No, Tal vez)" />
+            <div class="poll-composer-actions">
+              <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
+              <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+            </div>
+          </div>
+          <div id="pollsContainer" class="polls-container"></div>
+          <div id="chatMessages" class="chat-messages">
+            <div class="list-empty">Conéctate a una sala para chatear en vivo.</div>
+          </div>
+          <div class="chat-form">
+            <input id="chatInput" type="text" placeholder="Escribe un mensaje y presiona Enter..." />
+            <button id="btnSendChat" class="btn primary" type="button">Enviar</button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <aside id="docsGuestSidebar" class="sidebar hidden">
+      <div class="sidebar-top-row">
+        <button id="btnDocsSidebarMenu" class="btn sidebar-menu-btn" type="button" title="Contraer o expandir Mi perfil"
+          aria-expanded="true">☰</button>
+        <div class="sidebar-tabs" style="grid-template-columns:1fr">
+          <button class="tab-btn active" type="button">Mi perfil</button>
+        </div>
+      </div>
+
+      <div id="guestProfilePanel" class="card" style="padding:14px">
+        <div class="stack" style="gap:10px">
+          <label class="muted" style="font-size:0.78rem">Nombre de usuario</label>
+          <div id="guestProfileViewRow" class="row-input-btn">
+            <div id="guestProfileNameText" style="font-size:0.95rem;font-weight:600;color:#f8fafc;padding:6px 2px">-
+            </div>
+            <button id="btnGuestEditName" class="btn" type="button">✏️ Editar</button>
+          </div>
+          <div id="guestProfileEditRow" class="stack hidden">
+            <input id="guestProfileNameInput" type="text" placeholder="Tu nombre de usuario" />
+            <div class="row-input-btn" style="grid-template-columns:1fr 1fr">
+              <button id="btnGuestCancelName" class="btn" type="button">Cancelar</button>
+              <button id="btnGuestSaveName" class="btn primary" type="button">Guardar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Pantalla de acceso por pasos -->
+  <div id="joinOverlay" class="entry-overlay auth-screen">
+    <div class="entry-card">
+
+      <!-- VENTANA 1: Solo las 2 opciones iniciales -->
+      <div id="guestStepChoice">
+        <div class="entry-header">
+          <img class="brand-logo" src="./logo.png" alt="Izeri" />
+          <div>
+            <h2>Unirse a Izeri</h2>
+            <p class="hint" style="margin:2px 0 0 0">Selecciona cómo deseas ingresar a la reunión</p>
+          </div>
+        </div>
+
+        <div class="auth-choice-list">
+          <button id="btnGuestModeEmail" class="auth-choice-btn" type="button">
+            <span class="auth-choice-icon">📧</span>
+            <span class="auth-choice-body">
+              <span class="auth-choice-title">Correo electrónico</span>
+            </span>
+            <span class="auth-choice-arrow">→</span>
+          </button>
+
+          <button id="btnGuestModeGuest" class="auth-choice-btn" type="button">
+            <span class="auth-choice-icon">👤</span>
+            <span class="auth-choice-body">
+              <span class="auth-choice-title">Invitado</span>
+            </span>
+            <span class="auth-choice-arrow">→</span>
+          </button>
+        </div>
+        <div id="pwaInstallRow" class="entry-footer hidden">
+          <button id="btnInstallPWA" class="btn subtle" type="button">📲 Instalar Izeri como App</button>
+        </div>
+      </div>
+
+      <!-- VENTANA 2A: Correo electrónico -->
+      <div id="guestStepEmail" class="hidden">
+        <div class="step-topbar">
+          <button id="btnGuestBackFromEmail" class="btn subtle" type="button">← Volver</button>
+          <span class="hint" style="margin:0">Acceso por correo</span>
+        </div>
+        <h2 class="step-title">Iniciar sesión con correo electrónico</h2>
+        <p class="hint" style="margin:4px 0 12px 0">El Host validará tu correo contra la Whitelist al conectarte.</p>
+
+        <div class="stack">
+          <label>Tu correo electrónico (obligatorio)
+            <input id="guestEmail" type="email" autocomplete="email" placeholder="nombre@empresa.com" />
+          </label>
+          <label>Tu nombre en la llamada
+            <input id="guestName" type="text" placeholder="Ej. María, Carlos..." />
+          </label>
+          <label>Clave de moderador (si tu correo está en la Whitelist)
+            <div class="row-input-btn">
+              <input id="guestModKey" type="password" autocomplete="off"
+                placeholder="Opcional · déjalo vacío si eres participante" />
+              <button id="btnToggleGuestModKey" class="btn" type="button" title="Mostrar u ocultar clave">👁️</button>
+            </div>
+          </label>
+          <label class="checkbox-row" style="margin-top:2px">
+            <input id="rememberGuestProfile" type="checkbox" checked />
+            <span>Recordar mi correo y nombre en este navegador</span>
+          </label>
+          <button id="btnGuestVerifyEmail" class="btn primary full-width" type="button">Continuar →</button>
+        </div>
+      </div>
+
+      <!-- VENTANA 3A: Código de sala después de ingresar correo -->
+      <div id="guestStepConnect" class="hidden">
+        <div class="step-topbar">
+          <button id="btnGuestBackToEmail" class="btn subtle" type="button">← Cambiar correo</button>
+          <span id="guestVerifiedBadge" class="verified-pill">📧 Sesión</span>
+        </div>
+        <h2 class="step-title">Unirse a una sala</h2>
+
+        <div id="guestEmailSavedRoomsBox" class="saved-rooms-box hidden">
+          <div class="saved-rooms-head">
+            <span>⭐ Salas guardadas</span>
+            <span id="guestEmailSavedRoomsCount" class="hint" style="margin:0;font-size:0.72rem"></span>
+          </div>
+          <div id="guestEmailSavedRoomsList" class="saved-rooms-list"></div>
+        </div>
+
+        <div class="entry-tabs">
+          <button class="entry-tab-btn active" data-tab="short" type="button">Código corto</button>
+          <button class="entry-tab-btn" data-tab="manual" type="button">Código manual (OFFER / ANS)</button>
+        </div>
+
+        <div id="join-tab-short" class="entry-panel active">
+          <div class="stack">
+            <label>Código corto de invitación
+              <input id="shortCodeIn" type="text" placeholder="Ej. k7m2-p9x4-q3w8" />
+            </label>
+            <label>Contraseña de la sala (si está protegida)
+              <div class="row-input-btn">
+                <input id="shortPassIn" type="password" placeholder="Deja vacío si es abierta" />
+                <button id="btnToggleShortPass" class="btn" type="button" title="Mostrar u ocultar">👁️</button>
+              </div>
+            </label>
+            <div class="saved-room-btn-row">
+              <button id="btnJoinShort" class="btn primary" type="button">Entrar a la llamada</button>
+              <button id="btnSaveShortRoom" class="btn subtle" type="button"
+                title="Guardar acceso en tu perfil">⭐ Guardar</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="join-tab-manual" class="entry-panel">
+          <div class="stack">
+            <label>1. Pega el código <code>P2PMEET-OFFER:...</code> del anfitrión
+              <textarea id="offerIn" rows="3" placeholder="Pega aquí el código P2PMEET-OFFER:..."></textarea>
+            </label>
+            <label>Contraseña de la sala (si tiene)
+              <input id="manualPassIn" type="password" placeholder="Deja vacío si es abierta" />
+            </label>
+            <button id="btnGenAnswer" class="btn primary full-width" type="button">2. Generar código de respuesta
+              (ANS)</button>
+            <div class="row-input-btn">
+              <input id="answerOut" type="text" readonly placeholder="Aquí aparecerá tu código P2PMEET-ANS:..." />
+              <button id="btnCopyAnswer" class="btn" type="button" disabled>Copiar ANS</button>
+            </div>
+            <p class="hint" style="margin:0">Envía el código <code>P2PMEET-ANS:...</code> de vuelta al anfitrión. La
+              llamada conectará en cuanto lo pegue.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- VENTANA 2B: Entrar como invitado (nombre, código y contraseña) -->
+      <div id="guestStepGuest" class="hidden">
+        <div class="step-topbar">
+          <button id="btnGuestBackFromGuest" class="btn subtle" type="button">← Volver</button>
+          <span class="tag guest">Sin Host · Sin moderación</span>
+        </div>
+        <h2 class="step-title">Entrar como invitado</h2>
+        <p class="hint" style="margin:4px 0 12px 0">Ingresa tu nombre de usuario, el código de la sala y la contraseña
+          si la requiere.</p>
+
+        <div class="stack">
+          <label>Tu nombre de usuario
+            <input id="guestOnlyName" type="text" placeholder="Ej. María, Carlos..." />
+          </label>
+          <label>Código de la sala
+            <input id="guestOnlyCode" type="text" placeholder="Ej. k7m2-p9x4-q3w8" />
+          </label>
+          <label>Contraseña de la sala (si se requiere)
+            <div class="row-input-btn">
+              <input id="guestOnlyPass" type="password" placeholder="Deja vacío si es abierta" />
+              <button id="btnToggleGuestOnlyPass" class="btn" type="button" title="Mostrar u ocultar">👁️</button>
+            </div>
+          </label>
+          <button id="btnGuestOnlyJoin" class="btn primary full-width" type="button">Entrar como invitado</button>
+        </div>
+      </div>
+
+      <div id="guestPrejoinBox" class="prejoin-box hidden">
+        <div class="prejoin-video-wrap">
+          <video id="prejoinVideo" autoplay playsinline muted></video>
+          <span id="prejoinCamOffLabel" class="prejoin-off-label">📷 Cámara apagada</span>
+          <div class="prejoin-mic-track">
+            <div id="prejoinMicBar" class="mic-meter-bar"></div>
+          </div>
+        </div>
+        <div class="prejoin-controls">
+          <span class="hint" style="margin:0;font-size:0.75rem">Prueba antes de entrar</span>
+          <div class="prejoin-btns">
+            <button id="btnPrejoinMic" class="btn subtle-btn" type="button">🔇 Mic OFF</button>
+            <button id="btnPrejoinCam" class="btn subtle-btn" type="button">📷 Cám OFF</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="joinError" class="entry-error" style="display:none"></div>
+      <div id="joinStatus" class="hint" style="margin-top:8px;margin-bottom:0"></div>
+    </div>
+  </div>
+
+  <!-- Modal Cambiar diseño -->
+  <div id="layoutModal" class="entry-overlay hidden">
+    <div class="entry-card layout-modal-card">
+      <div class="layout-modal-header">
+        <h2>Cambiar diseño</h2>
+        <button id="btnCloseLayoutModal" class="icon-close-btn" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="layout-options" role="radiogroup" aria-label="Diseño de pantalla">
+        <button class="layout-option selected" data-layout-mode="auto" type="button">
+          <span class="layout-option-left">
+            <span class="layout-radio"></span>
+            <span>Automático (dinámico) ✨</span>
+          </span>
+          <svg class="layout-thumb" viewBox="0 0 56 32" width="56" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="54" height="30" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" />
+            <rect x="4" y="4" width="11" height="24" rx="2" fill="currentColor" fill-opacity="0.85" />
+            <rect x="17" y="4" width="10" height="24" rx="2" fill="currentColor" fill-opacity="0.85" />
+            <rect x="29" y="4" width="10" height="24" rx="2" fill="currentColor" fill-opacity="0.85" />
+            <rect x="41" y="4" width="11" height="24" rx="2" fill="currentColor" fill-opacity="0.85" />
+          </svg>
+        </button>
+        <button class="layout-option" data-layout-mode="tiled" type="button">
+          <span class="layout-option-left">
+            <span class="layout-radio"></span>
+            <span>En mosaico</span>
+          </span>
+          <svg class="layout-thumb" viewBox="0 0 56 32" width="56" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="54" height="30" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" />
+            <rect x="4" y="4" width="15" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+            <rect x="21" y="4" width="14" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+            <rect x="37" y="4" width="15" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+            <rect x="4" y="17" width="15" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+            <rect x="21" y="17" width="14" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+            <rect x="37" y="17" width="15" height="11" rx="1.5" fill="currentColor" fill-opacity="0.85" />
+          </svg>
+        </button>
+        <button class="layout-option" data-layout-mode="spotlight" type="button">
+          <span class="layout-option-left">
+            <span class="layout-radio"></span>
+            <span>Destacado</span>
+          </span>
+          <svg class="layout-thumb" viewBox="0 0 56 32" width="56" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="54" height="30" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" />
+            <rect x="4" y="4" width="48" height="24" rx="2" fill="currentColor" fill-opacity="0.9" />
+          </svg>
+        </button>
+        <button class="layout-option" data-layout-mode="sidebar" type="button">
+          <span class="layout-option-left">
+            <span class="layout-radio"></span>
+            <span>Barra lateral</span>
+          </span>
+          <svg class="layout-thumb" viewBox="0 0 56 32" width="56" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="54" height="30" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" />
+            <rect x="4" y="4" width="36" height="24" rx="2" fill="currentColor" fill-opacity="0.9" />
+            <rect x="42" y="4" width="10" height="7" rx="1.5" fill="currentColor" fill-opacity="0.7" />
+            <rect x="42" y="12.5" width="10" height="7" rx="1.5" fill="currentColor" fill-opacity="0.7" />
+            <rect x="42" y="21" width="10" height="7" rx="1.5" fill="currentColor" fill-opacity="0.7" />
+          </svg>
+        </button>
+        <button class="layout-option" data-layout-mode="conversations" type="button">
+          <span class="layout-option-left">
+            <span class="layout-radio"></span>
+            <span>Conversaciones</span>
+          </span>
+          <svg class="layout-thumb" viewBox="0 0 56 32" width="56" height="32" aria-hidden="true">
+            <rect x="1" y="1" width="54" height="30" rx="3" fill="none" stroke="currentColor" stroke-opacity="0.45" />
+            <rect x="4" y="4" width="48" height="7" rx="1.5" fill="currentColor" fill-opacity="0.9" />
+            <rect x="4" y="13" width="48" height="15" rx="2" fill="currentColor" fill-opacity="0.4" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="entry-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="settingsModalTitle">
+    <div class="entry-card settings-modal-card">
+      <div class="layout-modal-header">
+        <h2 id="settingsModalTitle">⚙️ Configuración</h2>
+        <button id="btnCloseSettingsModal" class="icon-close-btn" type="button" title="Cerrar">✕</button>
+      </div>
+
+      <div class="settings-tabs" role="tablist">
+        <button class="settings-tab active" data-settings-tab="devices" type="button">Audio y Video</button>
+        <button class="settings-tab" data-settings-tab="recording" type="button">Grabación</button>
+        <button class="settings-tab" data-settings-tab="notifications" type="button">Sala y Avisos</button>
+        <button class="settings-tab" data-settings-tab="shortcuts" type="button">Atajos</button>
+      </div>
+
+      <div id="cfgTab-devices" class="settings-panel active">
+        <div class="cfg-row-head">
+          <label for="cfgCamSelect">Cámara</label>
+          <button id="btnCfgRefreshDevices" class="btn subtle-btn" type="button">🔄 Detectar dispositivos</button>
+        </div>
+        <select id="cfgCamSelect"></select>
+
+        <label for="cfgMicSelect">Micrófono</label>
+        <select id="cfgMicSelect"></select>
+        <div class="cfg-mic-test">
+          <span class="cfg-mini-label">Nivel de entrada</span>
+          <div class="cfg-meter-track">
+            <div id="cfgMicMeterBar" class="cfg-meter-bar"></div>
+          </div>
+        </div>
+
+        <label for="cfgSpeakerSelect">Salida de audio (altavoces / audífonos)</label>
+        <div class="cfg-inline-action">
+          <select id="cfgSpeakerSelect"></select>
+          <button id="btnCfgTestSound" class="btn" type="button" title="Reproducir tono de prueba">🔊 Probar</button>
+        </div>
+        <div id="cfgSpeakerHint" class="field-hint"></div>
+
+        <div class="cfg-checks">
+          <label class="checkbox-row"><input id="cfgEcho" type="checkbox" checked /> Cancelación de eco</label>
+          <label class="checkbox-row"><input id="cfgNoise" type="checkbox" checked /> Supresión de ruido
+            ambiental</label>
+          <label class="checkbox-row"><input id="cfgAgc" type="checkbox" checked /> Control automático de
+            ganancia</label>
+          <label class="checkbox-row"><input id="cfgMirror" type="checkbox" checked /> Efecto espejo en mi vista local
+            de cámara</label>
+        </div>
+
+        <div class="vbg-section">
+          <div class="vbg-header-row">
+            <label style="margin:0">Fondos virtuales y desenfoque</label>
+            <span id="cfgActiveBgBadge" class="tag">Original</span>
+          </div>
+          <div id="cfgVbgPreviewBox" class="vbg-preview-box">
+            <video id="cfgVbgPreviewVideo" autoplay playsinline muted></video>
+            <div id="cfgVbgPreviewOff" class="vbg-preview-off">
+              <span>📷 Cámara apagada</span>
+              <button id="btnCfgVbgStartCam" class="btn primary" type="button">Encender cámara</button>
+            </div>
+          </div>
+          <div class="vbg-toolbar">
+            <button id="btnAddVirtualBg" class="btn subtle" type="button">+ Añadir fondo</button>
+            <input id="cfgVirtualBgFile" type="file" accept="image/*" style="display:none" />
+            <span class="hint" style="margin:0;font-size:0.74rem">Procesado local en tu navegador (sin servidor)</span>
+          </div>
+          <div id="cfgVbgGrid" class="vbg-grid" role="radiogroup" aria-label="Fondos virtuales de cámara"></div>
+        </div>
+      </div>
+
+      <div id="cfgTab-recording" class="settings-panel">
+        <div class="cfg-checks">
+          <label class="checkbox-row"><input id="cfgJoinMicAuto" type="checkbox" /> Activar micrófono automáticamente al
+            conectarme</label>
+          <label class="checkbox-row"><input id="cfgJoinCamAuto" type="checkbox" /> Activar cámara automáticamente al
+            conectarme</label>
+        </div>
+        <div id="cfgRecordingSection">
+          <hr class="cfg-sep" />
+          <label for="cfgRecQuality">Resolución al grabar reunión</label>
+          <select id="cfgRecQuality">
+            <option value="720p">Estándar HD (1280×720 · 30 fps)</option>
+            <option value="1080p">Full HD (1920×1080 · 30 fps)</option>
+          </select>
+          <div class="cfg-checks">
+            <label class="checkbox-row"><input id="cfgRecWatermark" type="checkbox" /> Mostrar cronómetro de reunión en
+              la esquina del video grabado</label>
+            <label class="checkbox-row"><input id="cfgRecCursors" type="checkbox" checked /> Incluir cursores remotos de
+              la pizarra en la grabación</label>
+          </div>
+        </div>
+      </div>
+
+      <div id="cfgTab-notifications" class="settings-panel">
+        <div id="cfgSelfIdentityStatus" class="status-banner" style="margin-bottom:10px">Inicia sesión con tu correo
+          para ver tus permisos.</div>
+        <div id="cfgGuestModeBox" class="cfg-subgroup" style="display:none;margin-bottom:12px">
+          <div class="cfg-subhead">👤 Entraste en Modo Invitado</div>
+          <p class="muted small-note" style="margin:0 0 8px">En este modo no puedes ser Host ni recibir permisos de
+            moderación.</p>
+          <button id="btnGuestSwitchToEmail" class="btn primary small" type="button">📧 Iniciar sesión con correo
+            electrónico</button>
+        </div>
+        <div id="cfgPeerModAuthBox" class="cfg-subgroup" style="margin-bottom:12px">
+          <div class="cfg-subhead">🛡️ Moderación por Whitelist (solo correos autorizados)</div>
+          <p class="muted small-note" style="margin:0 0 8px">Si tu correo está en la lista autorizada, ingresa la clave
+            secreta de moderador para activar los controles.</p>
+          <label>Correos autorizados actualmente
+            <textarea id="cfgReadonlyWhitelist" rows="2" readonly
+              placeholder="Cargando whitelist del Host..."></textarea>
+          </label>
+          <label style="margin-top:8px">Tu clave secreta de moderador
+            <div class="row-input-btn">
+              <input id="cfgMyModKey" type="password" autocomplete="off" placeholder="Clave secreta de moderador" />
+              <button id="btnVerifyModKey" type="button" class="small">🔑 Validar</button>
+            </div>
+          </label>
+        </div>
+        <div class="cfg-checks">
+          <label class="checkbox-row"><input id="cfgNotifyToasts" type="checkbox" checked /> Mostrar notificaciones
+            visuales (entradas, mano levantada, chat)</label>
+          <label class="checkbox-row"><input id="cfgNotifySound" type="checkbox" /> Reproducir tono sutil al recibir
+            avisos</label>
+        </div>
+        <div id="cfgCaptionLangSection">
+          <hr class="cfg-sep" />
+          <label for="cfgCaptionLang">Idioma de subtítulos en vivo</label>
+          <select id="cfgCaptionLang">
+            <option value="es-MX">Español (Latinoamérica / México)</option>
+            <option value="es-ES">Español (España)</option>
+            <option value="en-US">Inglés (EE. UU.)</option>
+          </select>
+        </div>
+        <hr class="cfg-sep" />
+        <label for="cfgScreenFit">Modo por defecto al ver pantalla compartida</label>
+        <select id="cfgScreenFit">
+          <option value="contain">Ajustar completa sin recortes</option>
+          <option value="cover">Llenar recuadro (Cover)</option>
+        </select>
+        <div class="cfg-checks">
+          <label class="checkbox-row"><input id="cfgLocalPreviewCompact" type="checkbox" checked /> Iniciar tu vista
+            previa al compartir en modo compacto</label>
+        </div>
+      </div>
+
+      <div id="cfgTab-shortcuts" class="settings-panel">
+        <div class="cfg-checks">
+          <label class="checkbox-row"><input id="cfgEnableShortcuts" type="checkbox" checked /> Activar atajos de
+            teclado (fuera de cuadros de texto)</label>
+          <label class="checkbox-row"><input id="cfgPushToTalk" type="checkbox" checked /> Mantener tecla Espacio para
+            hablar temporalmente (Push-to-Talk)</label>
+        </div>
+        <div class="shortcuts-list">
+          <div class="shortcut-item"><kbd>Espacio</kbd><span>Mantener presionado para hablar (Push-to-Talk)</span></div>
+          <div class="shortcut-item"><kbd>M</kbd><span>Silenciar o activar micrófono</span></div>
+          <div class="shortcut-item"><kbd>V</kbd><span>Encender o apagar cámara</span></div>
+          <div class="shortcut-item"><kbd>H</kbd><span>Levantar o bajar la mano</span></div>
+          <div class="shortcut-item" data-guest-hide="true"><kbd>B</kbd><span>Abrir o cerrar pizarra</span></div>
+          <div class="shortcut-item" data-guest-hide="true"><kbd>R</kbd><span>Iniciar o detener grabación</span></div>
+          <div class="shortcut-item" data-guest-hide="true"><kbd>S</kbd><span>Activar o apagar subtítulos en vivo</span>
+          </div>
+          <div class="shortcut-item"><kbd>C</kbd><span>Desplegar u ocultar chat</span></div>
+          <div class="shortcut-item" data-guest-hide="true"><kbd>Ctrl+Z / Ctrl+Y</kbd><span>Deshacer / rehacer en
+              pizarra</span></div>
+        </div>
+      </div>
+
+      <div class="settings-footer">
+        <button id="btnCfgReset" class="btn" type="button">Restablecer</button>
+        <button id="btnCfgDone" class="btn primary" type="button">Listo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="waitingGuestOverlay" class="entry-overlay hidden" role="status" aria-live="polite">
+    <div class="entry-card" style="max-width:410px;text-align:center">
+      <div style="font-size:2.1rem;margin-bottom:8px">⏳</div>
+      <h2 style="margin:0 0 8px 0">En sala de espera</h2>
+      <p class="hint" id="waitingGuestText">El anfitrión ha activado la sala de espera y recibió tu solicitud. Espera un
+        momento…</p>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./nostr-crypto.js"></script>
+  <script src="./guest.js"></script>
+</body>
+
+</html>
