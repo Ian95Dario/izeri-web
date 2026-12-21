@@ -856,6 +856,7 @@ async function handleControlSDP(cm) {
     if (cm.sdpKind === "offer") {
       const offerCollision = makingOffer || pc.signalingState !== "stable";
       ignoreOffer = !polite && offerCollision;
+      sendControl({ type: "client-log", from: selfId, text: `offer recibido (state=${pc.signalingState}, collision=${offerCollision}, ignore=${ignoreOffer})` });
       if (ignoreOffer) return;
 
       if (offerCollision) {
@@ -875,11 +876,18 @@ async function handleControlSDP(cm) {
         sdpKind: "answer",
         sdp: pc.localDescription.sdp,
       });
+      sendControl({ type: "client-log", from: selfId, text: `answer enviado al Host (state=${pc.signalingState})` });
     } else if (cm.sdpKind === "answer") {
+      if (pc.signalingState !== "have-local-offer") {
+        sendControl({ type: "client-log", from: selfId, text: `answer ignorado en state=${pc.signalingState}` });
+        return;
+      }
       await pc.setRemoteDescription({ type: "answer", sdp: cm.sdp });
+      sendControl({ type: "client-log", from: selfId, text: `answer aplicado OK (state=${pc.signalingState})` });
     }
   } catch (err) {
     console.warn("SDP renegotiation error:", err);
+    sendControl({ type: "client-log", from: selfId, text: `ERROR SDP (${cm.sdpKind}): ${err?.message || err}` });
     showToast("Error renegociando conexión WebRTC: " + (err?.message || err), true);
   }
   if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
@@ -893,6 +901,7 @@ async function renegotiateWithHost() {
   }
   if (makingOffer || pc.signalingState !== "stable") {
     pendingRenegotiate = true;
+    sendControl({ type: "client-log", from: selfId, text: `renegociación pospuesta (state=${pc.signalingState}, making=${makingOffer})` });
     return;
   }
   pendingRenegotiate = false;
@@ -907,6 +916,8 @@ async function renegotiateWithHost() {
       sdpKind: "offer",
       sdp: pc.localDescription.sdp,
     });
+    const dirs = pc.getTransceivers().map((t) => `${t.mid || "?"}:${t.direction}/${t.sender?.track ? "tx" : "0"}`).join(",");
+    sendControl({ type: "client-log", from: selfId, text: `offer enviado (${dirs})` });
   } finally {
     makingOffer = false;
   }
@@ -2643,6 +2654,9 @@ function setWhiteboardVisible(visible, broadcast = false) {
 function handleIncomingWhiteboard(cm) {
   const op = cm?.wb;
   if (!op) return;
+  if (op.action !== "cursor") {
+    sendControl({ type: "client-log", from: selfId, text: `WB recibido: ${op.action}` });
+  }
   if (op.action === "cursor") {
     if (cm.from && cm.from !== selfId) {
       wbCursors.set(cm.from, {
