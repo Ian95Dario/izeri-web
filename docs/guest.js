@@ -28,6 +28,7 @@ let pc = null;
 let controlDC = null;
 let makingOffer = false;
 let ignoreOffer = false;
+let pendingRenegotiate = false;
 let masterVolume = 1.0;
 
 let localStream = null;
@@ -435,9 +436,13 @@ function teardownPeerConnection() {
   }
   pc = null;
   controlDC = null;
+  makingOffer = false;
+  ignoreOffer = false;
+  pendingRenegotiate = false;
   audioSender = null;
   videoSender = null;
   screenSender = null;
+  screenAudioSender = null;
   hostPeerId = "";
 
   for (const entry of remoteCards.values()) entry.card.remove();
@@ -554,16 +559,21 @@ function setupPeerConnection() {
     }
   };
 
-  // Attach any already-active local media tracks before initial SDP.
+  // Attach any already-active local media tracks before initial SDP,
+  // and keep missing media directions recvonly so empty senders never hijack
+  // later screen-share tracks or render phantom black tiles.
   if (localStream) {
     for (const t of localStream.getTracks()) {
       const sender = pc.addTrack(t, localStream);
       if (t.kind === "audio") audioSender = sender;
       if (t.kind === "video") videoSender = sender;
     }
-  } else {
-    pc.addTransceiver("audio", { direction: "sendrecv" });
-    pc.addTransceiver("video", { direction: "sendrecv" });
+  }
+  if (!audioSender) {
+    pc.addTransceiver("audio", { direction: "recvonly" });
+  }
+  if (!videoSender) {
+    pc.addTransceiver("video", { direction: "recvonly" });
   }
   if (screenStream) {
     const st = screenStream.getVideoTracks()[0];
@@ -870,12 +880,20 @@ async function handleControlSDP(cm) {
   } catch (err) {
     console.warn("SDP renegotiation error:", err);
   }
+  if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
+    renegotiateWithHost().catch(() => { });
+  }
 }
 
 async function renegotiateWithHost() {
-  if (!pc || !controlDC || controlDC.readyState !== "open" || makingOffer || pc.signalingState !== "stable") {
+  if (!pc || !controlDC || controlDC.readyState !== "open") {
     return;
   }
+  if (makingOffer || pc.signalingState !== "stable") {
+    pendingRenegotiate = true;
+    return;
+  }
+  pendingRenegotiate = false;
   makingOffer = true;
   try {
     const offer = await pc.createOffer();
@@ -889,6 +907,9 @@ async function renegotiateWithHost() {
     });
   } finally {
     makingOffer = false;
+  }
+  if (pendingRenegotiate && pc && pc.signalingState === "stable") {
+    renegotiateWithHost().catch(() => { });
   }
 }
 
@@ -1565,7 +1586,7 @@ async function startMic() {
   els.localVideo.srcObject = localStream;
   startMicMeter(localStream);
   if (pc) {
-    const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === "audio" && !t.sender.track);
+    const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === "audio" && !t.sender.track && t.direction !== "recvonly");
     if (trans) {
       await trans.sender.replaceTrack(track);
       audioSender = trans.sender;
@@ -1592,7 +1613,7 @@ async function startCam() {
     }
     localStream.addTrack(outTrack);
     if (pc) {
-      const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === track.kind && !t.sender.track);
+      const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === track.kind && !t.sender.track && t.direction !== "recvonly");
       if (trans) {
         await trans.sender.replaceTrack(outTrack);
         if (track.kind === "audio") audioSender = trans.sender;
@@ -1729,7 +1750,11 @@ els.btnScreen.onclick = async () => {
       if (sAudio) screenAudioSender = pc.addTrack(sAudio, stream);
       await renegotiateWithHost();
     }
-  } catch (_) { }
+  } catch (err) {
+    if (err && err.name !== "NotAllowedError" && err.name !== "AbortError") {
+      showToast("Error al compartir pantalla: " + (err.message || err), true);
+    }
+  }
 };
 
 els.masterVolume.oninput = () => {
