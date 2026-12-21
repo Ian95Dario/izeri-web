@@ -5,12 +5,50 @@ const NOSTR_RELAYS = [
   "wss://relay.primal.net",
 ];
 
-const ICE_CONFIG = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
+const DEFAULT_STUN_SERVERS = [
+  "stun:stun.l.google.com:19302",
+  "stun:stun1.l.google.com:19302",
+  "stun:stun.cloudflare.com:3478",
+];
+
+function parseTurnUrls(raw) {
+  return String(raw || "")
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function buildGuestIceConfig(extraTurnList = []) {
+  const iceServers = [{ urls: DEFAULT_STUN_SERVERS }];
+  const allCreds = [];
+  if (appSettings?.turnUrl && String(appSettings.turnUrl).trim()) {
+    allCreds.push({
+      url: String(appSettings.turnUrl).trim(),
+      username: String(appSettings.turnUser || "").trim(),
+      password: String(appSettings.turnPass || ""),
+    });
+  }
+  if (Array.isArray(extraTurnList)) {
+    for (const item of extraTurnList) {
+      if (item && item.url && String(item.url).trim()) {
+        allCreds.push(item);
+      }
+    }
+  }
+  const seen = new Set();
+  for (const cred of allCreds) {
+    const urls = parseTurnUrls(cred.url);
+    if (!urls.length) continue;
+    const key = `${urls.join(",")}|${cred.username || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = { urls };
+    if (cred.username) entry.username = cred.username;
+    if (cred.password) entry.credential = cred.password;
+    iceServers.push(entry);
+  }
+  return { iceServers };
+}
 
 function randomId(bytes = 6) {
   const arr = crypto.getRandomValues(new Uint8Array(bytes));
@@ -26,6 +64,7 @@ let roomPassword = "";
 let hostPeerId = "";
 let pc = null;
 let controlDC = null;
+let pendingLocalIce = [];
 let makingOffer = false;
 let ignoreOffer = false;
 let pendingRenegotiate = false;
@@ -134,6 +173,7 @@ const DEFAULT_SETTINGS = {
   recQuality: "720p", recIncludeWatermark: false, recIncludeCursors: true,
   notifyToasts: true, notifySound: false, captionLang: "es-MX",
   screenFitDefault: "contain", localPreviewCompact: true, enableShortcuts: true, pushToTalk: true,
+  turnUrl: "", turnUser: "", turnPass: "",
 };
 function loadAppSettings() {
   try {
@@ -213,6 +253,9 @@ const els = {
   cfgLocalPreviewCompact: document.getElementById("cfgLocalPreviewCompact"),
   cfgEnableShortcuts: document.getElementById("cfgEnableShortcuts"),
   cfgPushToTalk: document.getElementById("cfgPushToTalk"),
+  cfgTurnUrl: document.getElementById("cfgTurnUrl"),
+  cfgTurnUser: document.getElementById("cfgTurnUser"),
+  cfgTurnPass: document.getElementById("cfgTurnPass"),
   btnCfgReset: document.getElementById("btnCfgReset"),
   btnCfgDone: document.getElementById("btnCfgDone"),
   cfgCamBgEffect: document.getElementById("cfgCamBgEffect"),
@@ -436,6 +479,7 @@ function teardownPeerConnection() {
   }
   pc = null;
   controlDC = null;
+  pendingLocalIce = [];
   makingOffer = false;
   ignoreOffer = false;
   pendingRenegotiate = false;
@@ -483,12 +527,12 @@ function teardownPeerConnection() {
   if (typeof refreshStageLayout === "function") refreshStageLayout();
 }
 
-function setupPeerConnection() {
+function setupPeerConnection(extraTurnList = []) {
   guestManualTeardown = true;
   teardownPeerConnection();
   guestManualTeardown = false;
   guestWasConnectedToHost = false;
-  pc = new RTCPeerConnection(ICE_CONFIG);
+  pc = new RTCPeerConnection(buildGuestIceConfig(extraTurnList));
 
   pc.onconnectionstatechange = () => {
     if (!pc) return;
@@ -525,18 +569,28 @@ function setupPeerConnection() {
       els.connBadge.className = "pill";
       if (guestWasConnectedToHost && !guestManualTeardown) {
         returnGuestToLogin("Ya no hay Host en la sala. Regresando al inicio de sesión.");
+      } else if (st === "failed" && !guestManualTeardown) {
+        const msg = "No se pudo conectar por P2P directo (revisa Firewall en la PC o usa un servidor TURN para datos móviles 4G/5G).";
+        setJoinStatus("");
+        setJoinError(msg);
+        showToast(msg, true);
+        teardownPeerConnection();
       }
     }
   };
 
   pc.onicecandidate = (e) => {
-    if (e.candidate && controlDC && controlDC.readyState === "open") {
-      sendControl({
-        type: "ice",
-        from: selfId,
-        to: hostPeerId,
-        candidate: JSON.stringify(e.candidate),
-      });
+    if (!e.candidate) return;
+    const payload = {
+      type: "ice",
+      from: selfId,
+      to: hostPeerId,
+      candidate: JSON.stringify(e.candidate),
+    };
+    if (controlDC && controlDC.readyState === "open") {
+      sendControl(payload);
+    } else if (pendingLocalIce.length < 32) {
+      pendingLocalIce.push(payload);
     }
   };
 
@@ -591,6 +645,11 @@ function wireControlChannel(dc) {
     }
   };
   dc.onopen = () => {
+    while (pendingLocalIce.length > 0) {
+      const iceMsg = pendingLocalIce.shift();
+      iceMsg.to = hostPeerId || iceMsg.to;
+      sendControl(iceMsg);
+    }
     sendControl({
       type: "metrics",
       from: selfId,
@@ -933,7 +992,7 @@ async function renegotiateWithHost() {
   }
 }
 
-function gatherICEComplete(peerConn, timeoutMs = 2500) {
+function gatherICEComplete(peerConn, timeoutMs = 4000) {
   if (peerConn.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(done, timeoutMs);
@@ -959,15 +1018,24 @@ async function joinViaShortCode(code, password) {
 
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
-  await gatherICEComplete(pc, 2500);
+  await gatherICEComplete(pc, 4000);
 
   const authProof = await PydoCrypto.makeRoomAuthProof(password, "offer", selfId);
+  const iceList = [];
+  if (appSettings?.turnUrl && String(appSettings.turnUrl).trim()) {
+    iceList.push({
+      url: String(appSettings.turnUrl).trim(),
+      username: String(appSettings.turnUser || "").trim(),
+      password: String(appSettings.turnPass || ""),
+    });
+  }
   const reqPayload = {
     kind: "offer",
     roomId: "",
     peerId: selfId,
     name: guestNameValue,
     sdp: pc.localDescription.sdp,
+    ice: iceList.length ? iceList : undefined,
     metrics: buildGuestMetrics(),
     authProof,
   };
@@ -1011,6 +1079,11 @@ async function joinViaShortCode(code, password) {
         hostPeerId = ansPayload.peerId;
         if (ansPayload.name) peerNames.set(ansPayload.peerId, ansPayload.name);
         if (ansPayload.roomId) els.roomBadge.textContent = `Sala: ${ansPayload.roomId}`;
+        if (Array.isArray(ansPayload.ice) && ansPayload.ice.length > 0 && pc?.setConfiguration) {
+          try {
+            pc.setConfiguration(buildGuestIceConfig(ansPayload.ice));
+          } catch (_) { }
+        }
         await pc.setRemoteDescription({ type: "answer", sdp: ansPayload.sdp });
         if (hostPeerId && hostPeerId !== selfId && !remoteCards.has(hostPeerId)) {
           createRemoteCard(hostPeerId);
@@ -1086,7 +1159,7 @@ async function generateManualAnswer(offerToken, password) {
     }
   }
 
-  setupPeerConnection();
+  setupPeerConnection(Array.isArray(offerPayload.ice) ? offerPayload.ice : []);
   hostPeerId = offerPayload.peerId;
   if (offerPayload.name) peerNames.set(offerPayload.peerId, offerPayload.name);
   if (offerPayload.roomId) els.roomBadge.textContent = `Sala: ${offerPayload.roomId}`;
@@ -1098,7 +1171,7 @@ async function generateManualAnswer(offerToken, password) {
   }
   const ans = await pc.createAnswer();
   await pc.setLocalDescription(ans);
-  await gatherICEComplete(pc, 2500);
+  await gatherICEComplete(pc, 4000);
 
   const authProof = await PydoCrypto.makeRoomAuthProof(password, "answer", selfId);
   return PydoCrypto.encodeInvite({
@@ -3269,6 +3342,9 @@ function syncSettingsModalInputs() {
   if (els.cfgLocalPreviewCompact) els.cfgLocalPreviewCompact.checked = appSettings.localPreviewCompact !== false;
   if (els.cfgEnableShortcuts) els.cfgEnableShortcuts.checked = appSettings.enableShortcuts !== false;
   if (els.cfgPushToTalk) els.cfgPushToTalk.checked = appSettings.pushToTalk !== false;
+  if (els.cfgTurnUrl) els.cfgTurnUrl.value = appSettings.turnUrl || "";
+  if (els.cfgTurnUser) els.cfgTurnUser.value = appSettings.turnUser || "";
+  if (els.cfgTurnPass) els.cfgTurnPass.value = appSettings.turnPass || "";
 }
 async function populateMediaDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -3369,6 +3445,13 @@ if (els.cfgMirror) els.cfgMirror.onchange = () => { appSettings.mirrorLocalCam =
   [els.cfgPushToTalk, "pushToTalk"],
 ].forEach(([el, k]) => { if (el) el.onchange = () => { appSettings[k] = el.checked; saveAppSettings(); }; });
 if (els.cfgRecQuality) els.cfgRecQuality.onchange = () => { appSettings.recQuality = els.cfgRecQuality.value || "720p"; saveAppSettings(); };
+[
+  [els.cfgTurnUrl, "turnUrl"],
+  [els.cfgTurnUser, "turnUser"],
+  [els.cfgTurnPass, "turnPass"],
+].forEach(([el, k]) => {
+  if (el) el.onchange = () => { appSettings[k] = el.value.trim(); saveAppSettings(); };
+});
 if (els.cfgScreenFit) els.cfgScreenFit.onchange = () => {
   appSettings.screenFitDefault = els.cfgScreenFit.value || "contain"; saveAppSettings();
   const cover = appSettings.screenFitDefault === "cover";

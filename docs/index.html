@@ -811,6 +811,18 @@
           <label class="checkbox-row"><input id="cfgLocalPreviewCompact" type="checkbox" checked /> Iniciar tu vista
             previa al compartir en modo compacto</label>
         </div>
+        <hr class="cfg-sep" />
+        <div class="cfg-subgroup">
+          <div class="cfg-subhead">🌐 Servidor TURN opcional (datos móviles 4G/5G)</div>
+          <p class="muted small-note" style="margin:0 0 8px">Solo necesario si tu red celular o firewall bloquea la
+            conexión directa. Si el Host ya configuró TURN, se comparte cifrado al unirte.</p>
+          <input id="cfgTurnUrl" type="text" autocomplete="off"
+            placeholder="turn:servidor:3478 o turns:servidor:5349" />
+          <div class="form-grid" style="margin-top:8px;margin-bottom:0">
+            <input id="cfgTurnUser" type="text" autocomplete="off" placeholder="Usuario TURN" />
+            <input id="cfgTurnPass" type="password" autocomplete="off" placeholder="Contraseña TURN" />
+          </div>
+        </div>
       </div>
 
       <div id="cfgTab-shortcuts" class="settings-panel">
@@ -854,7 +866,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=9"></script>
+  <script src="./guest.js?v=10"></script>
 </body>
 
 </html>
