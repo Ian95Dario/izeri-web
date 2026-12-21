@@ -584,6 +584,7 @@ function setupPeerConnection() {
 
 function wireControlChannel(dc) {
   controlDC = dc;
+  try { dc.binaryType = "arraybuffer"; } catch (_) { }
   dc.onclose = () => {
     if (guestWasConnectedToHost && !guestManualTeardown) {
       returnGuestToLogin("Ya no hay Host en la sala. Regresando al inicio de sesión.");
@@ -617,7 +618,13 @@ function wireControlChannel(dc) {
   dc.onmessage = async (ev) => {
     let cm;
     try {
-      cm = JSON.parse(ev.data);
+      let rawText = ev.data;
+      if (rawText instanceof Blob) {
+        rawText = await rawText.text();
+      } else if (rawText instanceof ArrayBuffer) {
+        rawText = new TextDecoder().decode(rawText);
+      }
+      cm = JSON.parse(rawText);
     } catch (_) {
       return;
     }
@@ -2654,7 +2661,7 @@ function setWhiteboardVisible(visible, broadcast = false) {
 function handleIncomingWhiteboard(cm) {
   const op = cm?.wb;
   if (!op) return;
-  if (op.action !== "cursor") {
+  if (op.action === "open" || op.action === "close" || op.action === "lock" || op.action === "clear") {
     sendControl({ type: "client-log", from: selfId, text: `WB recibido: ${op.action}` });
   }
   if (op.action === "cursor") {
