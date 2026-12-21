@@ -541,9 +541,9 @@ function setupPeerConnection() {
   };
 
   pc.ontrack = (e) => {
-    if (e.transceiver && e.transceiver.direction === "sendonly") return;
+    if (e.transceiver && (e.transceiver.direction === "sendonly" || e.transceiver.currentDirection === "inactive")) return;
     const stream = e.streams[0];
-    if (!stream || !stream.id || stream.id === selfId) return;
+    if (!stream || !stream.id || stream.id === selfId || /^\{[0-9a-f-]+\}$/i.test(stream.id)) return;
     if (stream.id.endsWith("-screen")) {
       const ownerId = stream.id.slice(0, -"-screen".length);
       attachRemoteScreen(ownerId, e.track);
@@ -880,6 +880,7 @@ async function handleControlSDP(cm) {
     }
   } catch (err) {
     console.warn("SDP renegotiation error:", err);
+    showToast("Error renegociando conexión WebRTC: " + (err?.message || err), true);
   }
   if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
     renegotiateWithHost().catch(() => { });
