@@ -632,18 +632,28 @@ function wireControlChannel(dc) {
             }
           }
           const activeSet = new Set(Object.keys(cm.peerNames));
+          for (const id of activeSet) {
+            if (id && id !== selfId && !remoteCards.has(id)) {
+              createRemoteCard(id);
+            }
+          }
           for (const [id, rec] of guestAttendance.entries()) {
             if (id !== selfId && !activeSet.has(id) && !rec.leftAt) {
               rec.leftAt = Date.now();
             }
           }
+          let removedAny = false;
           for (const [id, entry] of remoteCards.entries()) {
             if (!activeSet.has(id)) {
               entry.card.remove();
               remoteCards.delete(id);
               removeRemoteScreen(id);
+              removedAny = true;
             }
           }
+          if (removedAny) refreshStageLayout();
+        } else if (cm.from && cm.from !== selfId && !remoteCards.has(cm.from)) {
+          createRemoteCard(cm.from);
         }
         updateRemoteLabels();
         break;
