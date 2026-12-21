@@ -971,6 +971,10 @@ async function joinViaShortCode(code, password) {
         if (ansPayload.name) peerNames.set(ansPayload.peerId, ansPayload.name);
         if (ansPayload.roomId) els.roomBadge.textContent = `Sala: ${ansPayload.roomId}`;
         await pc.setRemoteDescription({ type: "answer", sdp: ansPayload.sdp });
+        if (hostPeerId && hostPeerId !== selfId && !remoteCards.has(hostPeerId)) {
+          createRemoteCard(hostPeerId);
+          updateRemoteLabels();
+        }
         resolve();
       } catch (err) {
         teardownPeerConnection();
@@ -1047,6 +1051,10 @@ async function generateManualAnswer(offerToken, password) {
   if (offerPayload.roomId) els.roomBadge.textContent = `Sala: ${offerPayload.roomId}`;
 
   await pc.setRemoteDescription({ type: "offer", sdp: offerPayload.sdp });
+  if (hostPeerId && hostPeerId !== selfId && !remoteCards.has(hostPeerId)) {
+    createRemoteCard(hostPeerId);
+    updateRemoteLabels();
+  }
   const ans = await pc.createAnswer();
   await pc.setLocalDescription(ans);
   await gatherICEComplete(pc, 2500);
