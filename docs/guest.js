@@ -541,8 +541,9 @@ function setupPeerConnection() {
   };
 
   pc.ontrack = (e) => {
+    if (e.transceiver && e.transceiver.direction === "sendonly") return;
     const stream = e.streams[0];
-    if (!stream || !stream.id) return;
+    if (!stream || !stream.id || stream.id === selfId) return;
     if (stream.id.endsWith("-screen")) {
       const ownerId = stream.id.slice(0, -"-screen".length);
       attachRemoteScreen(ownerId, e.track);
@@ -1714,11 +1715,15 @@ els.btnScreen.onclick = async () => {
     refreshStageLayout();
     if (pc && (screenSender || screenAudioSender)) {
       if (screenSender) {
+        const tr = pc.getTransceivers().find((t) => t.sender === screenSender);
         try { pc.removeTrack(screenSender); } catch (_) { }
+        if (tr) { try { tr.direction = "inactive"; } catch (_) { } }
         screenSender = null;
       }
       if (screenAudioSender) {
+        const tr = pc.getTransceivers().find((t) => t.sender === screenAudioSender);
         try { pc.removeTrack(screenAudioSender); } catch (_) { }
+        if (tr) { try { tr.direction = "inactive"; } catch (_) { } }
         screenAudioSender = null;
       }
       await renegotiateWithHost();
@@ -1745,9 +1750,13 @@ els.btnScreen.onclick = async () => {
     track.onended = () => { if (screenStream) els.btnScreen.click(); };
     if (pc) {
       sendControl({ type: "screen-track", from: selfId, trackId: track.id, streamId: stream.id });
-      screenSender = pc.addTrack(track, stream);
+      const screenTrans = pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
+      screenSender = screenTrans.sender;
       const sAudio = stream.getAudioTracks()[0];
-      if (sAudio) screenAudioSender = pc.addTrack(sAudio, stream);
+      if (sAudio) {
+        const saTrans = pc.addTransceiver(sAudio, { direction: "sendonly", streams: [stream] });
+        screenAudioSender = saTrans.sender;
+      }
       await renegotiateWithHost();
     }
   } catch (err) {
