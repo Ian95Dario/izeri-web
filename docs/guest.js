@@ -594,7 +594,7 @@ function returnGuestToLogin(reason) {
   }
   if (typeof closeSettingsModal === "function") closeSettingsModal();
   els.layoutModal?.classList.add("hidden");
-  showGuestStep("choice");
+  showGuestStep(activeReservedInvite?.role === "guest" ? "guest" : "choice");
   els.joinOverlay?.classList.remove("hidden");
   if (reason) showToast(reason, true);
 }
@@ -2100,6 +2100,11 @@ function showGuestStep(step) {
     const showPJ = step === "connect" || step === "guest";
     els.guestPrejoinBox.classList.toggle("hidden", !showPJ);
     if (showPJ) syncLocalMediaUI();
+  }
+  const backGuestBtn = document.getElementById("btnGuestBackFromGuest");
+  if (backGuestBtn) {
+    const fromGuestInvite = activeReservedInvite?.role === "guest";
+    backGuestBtn.style.display = fromGuestInvite ? "none" : "";
   }
   if (typeof renderGuestSavedRoomsUI === "function") {
     renderGuestSavedRoomsUI();

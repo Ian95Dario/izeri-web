@@ -2978,6 +2978,10 @@ input:-webkit-autofill:focus {
   margin-bottom: 12px;
 }
 
+.step-topbar > :last-child {
+  margin-left: auto;
+}
+
 .step-title {
   margin: 0;
   font-size: 1.02rem;
