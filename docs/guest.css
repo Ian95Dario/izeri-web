@@ -557,12 +557,30 @@ body {
   border-radius: 9px;
   font-size: 0.82rem;
   z-index: 2;
+  overflow: hidden;
+  max-width: calc(100% - 20px);
 }
 
 .video-label-left {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.video-label-left > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.video-label-left .tag,
+.video-label-left .sig-bars,
+.peer-vol {
+  flex-shrink: 0;
 }
 
 .peer-vol {
@@ -1018,7 +1036,7 @@ body:has(.entry-overlay:not(.hidden)) {
 
 .stage[data-layout="sidebar"]:not(.single-tile) .video-grid,
 .stage[data-layout="auto"].has-screen:not(.single-tile) .video-grid {
-  grid-template-columns: 1fr 220px;
+  grid-template-columns: 1fr 248px;
   grid-auto-rows: min-content;
   align-items: start;
 }
@@ -1033,6 +1051,68 @@ body:has(.entry-overlay:not(.hidden)) {
 .stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) {
   grid-column: 2;
   cursor: pointer;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .video-label,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) .video-label,
+.stage[data-layout="conversations"] .video-card .video-label {
+  bottom: 7px;
+  left: 7px;
+  right: 7px;
+  max-width: calc(100% - 14px);
+  padding: 4px 8px;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .tag,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) .tag,
+.stage[data-layout="conversations"] .video-card .tag {
+  font-size: 0.68rem;
+  padding: 1px 5px;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .tag-mod-text,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) .tag-mod-text,
+.stage[data-layout="conversations"] .video-card .tag-mod-text {
+  display: none;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .peer-vol input[type="range"],
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) .peer-vol input[type="range"],
+.stage[data-layout="conversations"] .video-card .peer-vol input[type="range"],
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .peer-vol .pip-btn,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured) .peer-vol .pip-btn,
+.stage[data-layout="conversations"] .video-card .peer-vol .pip-btn {
+  display: none;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):hover .peer-vol input[type="range"],
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):focus-within .peer-vol input[type="range"],
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):hover .peer-vol input[type="range"],
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):focus-within .peer-vol input[type="range"],
+.stage[data-layout="conversations"] .video-card:hover .peer-vol input[type="range"],
+.stage[data-layout="conversations"] .video-card:focus-within .peer-vol input[type="range"] {
+  display: block;
+  width: 50px;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):hover .peer-vol .pip-btn,
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):focus-within .peer-vol .pip-btn,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):hover .peer-vol .pip-btn,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):focus-within .peer-vol .pip-btn,
+.stage[data-layout="conversations"] .video-card:hover .peer-vol .pip-btn,
+.stage[data-layout="conversations"] .video-card:focus-within .peer-vol .pip-btn {
+  display: inline-flex;
+}
+
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):hover .sig-bars,
+.stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):focus-within .sig-bars,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):hover .sig-bars,
+.stage[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):focus-within .sig-bars,
+.stage[data-layout="conversations"] .video-card:hover .sig-bars,
+.stage[data-layout="conversations"] .video-card:focus-within .sig-bars {
+  display: none;
 }
 
 .stage[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured) .avatar-circle,

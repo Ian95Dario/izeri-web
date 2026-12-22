@@ -1389,11 +1389,19 @@ function updateRemoteLabels() {
     entry.avatarCircle.textContent = initials(name);
     if (entry.roleTagEl) {
       const isTargetHost = peerId === hostPeerId;
-      const isMod = guestModerators.has(peerId);
+      const isMod = !isTargetHost && guestModerators.has(peerId);
       entry.roleTagEl.style.display = (isTargetHost || isMod) ? "inline-block" : "none";
-      entry.roleTagEl.textContent = isTargetHost ? "HOST" : (isMod ? "🛡️ MOD" : "");
+      if (isTargetHost) {
+        entry.roleTagEl.textContent = "HOST";
+      } else if (isMod) {
+        entry.roleTagEl.innerHTML = '🛡️<span class="tag-mod-text"> MOD</span>';
+      } else {
+        entry.roleTagEl.textContent = "";
+      }
       entry.roleTagEl.className = isTargetHost ? "tag host" : (isMod ? "tag mod" : "tag");
-      entry.roleTagEl.title = email ? `${isTargetHost ? "Host" : "Moderador"} (${email})` : "";
+      entry.roleTagEl.title = email
+        ? `${isTargetHost ? "Host" : (isMod ? "Moderador" : "Participante")} (${email})`
+        : (isMod ? "Moderador" : "");
     }
     const ps = peerStatsMap.get(peerId);
     updateSignalBars(entry.sigBars, ps?.rttMs || 0, ps?.packetLossPct || 0, name);
