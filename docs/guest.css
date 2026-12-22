@@ -2793,6 +2793,42 @@ details.collapsible-card:not([open])>.card-summary::after {
   color: #e2e8f0;
 }
 
+.reserved-invite-banner {
+  margin: 6px 0 10px 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  color: #bfdbfe;
+}
+
+.reserved-invite-banner.is-mod {
+  background: rgba(139, 92, 246, 0.16);
+  border-color: rgba(167, 139, 250, 0.5);
+  color: #ddd6fe;
+}
+
+.reserved-invite-banner.hidden,
+.reserved-wait-box.hidden {
+  display: none;
+}
+
+.reserved-wait-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+}
+
 .cfg-subgroup {
   padding: 11px 12px;
   border-radius: 11px;

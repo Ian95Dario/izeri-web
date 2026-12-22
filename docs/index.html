@@ -30,7 +30,7 @@
       <button id="modRoleBadge" class="pill mod-role-pill hidden" type="button"
         title="Estado de tu correo en la Whitelist del Host">📧 Sesión</button>
       <button id="btnOpenJoin" class="btn subtle-pill-btn" type="button"
-        title="Cerrar la llamada actual y volver para unirse a una sala">Entrada</button>
+        title="Cerrar la llamada actual y volver para unirse a una sala">Volver a salas</button>
       <button id="btnLeave" class="btn danger-btn" type="button" disabled>Salir</button>
     </div>
   </header>
@@ -498,6 +498,7 @@
           <span class="hint" style="margin:0">Acceso por correo</span>
         </div>
         <h2 class="step-title">Iniciar sesión con correo electrónico</h2>
+        <div id="emailReservedBanner" class="reserved-invite-banner hidden"></div>
         <p class="hint" style="margin:4px 0 12px 0">El Host validará tu correo contra la Whitelist al conectarte.</p>
 
         <div class="stack">
@@ -589,6 +590,7 @@
           <span class="tag guest">Sin Host · Sin moderación</span>
         </div>
         <h2 class="step-title">Entrar como invitado</h2>
+        <div id="guestReservedBanner" class="reserved-invite-banner hidden"></div>
         <p class="hint" style="margin:4px 0 12px 0">Ingresa tu nombre de usuario, el código de la sala y la contraseña
           si la requiere.</p>
 
@@ -626,6 +628,10 @@
         </div>
       </div>
 
+      <div id="reservedWaitBox" class="reserved-wait-box hidden">
+        <span id="reservedWaitText">⏳ Esperando a que el anfitrión inicie la reunión...</span>
+        <button id="btnCancelReservedWait" class="btn subtle" type="button">Cancelar espera</button>
+      </div>
       <div id="joinError" class="entry-error" style="display:none"></div>
       <div id="joinStatus" class="hint" style="margin-top:8px;margin-bottom:0"></div>
     </div>
@@ -904,7 +910,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=18"></script>
+  <script src="./guest.js?v=20"></script>
 </body>
 
 </html>

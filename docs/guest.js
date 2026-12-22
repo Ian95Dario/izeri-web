@@ -63,6 +63,9 @@ let guestModKeyValue = localStorage.getItem("pydoit_guest_mod_key") || "";
 let lastModClaimCode = "";
 let modBannerDismissed = false;
 let modClaimSentForConn = false;
+let reservedModTokenValue = "";
+let activeReservedInvite = null;
+let reservedWaitCancelled = false;
 let roomPassword = "";
 let hostPeerId = "";
 let pc = null;
@@ -2169,8 +2172,9 @@ els.guestModKey?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e
 async function joinAsOnlyGuestStep() {
   setGuestAuthMode("guest");
   const name = (els.guestOnlyName?.value || "").trim();
-  const code = (els.guestOnlyCode?.value || "").trim();
-  roomPassword = (els.guestOnlyPass?.value || "").trim();
+  const parsed = parseGuestReservedOrCodeInput(els.guestOnlyCode?.value);
+  const code = parsed.code;
+  roomPassword = (els.guestOnlyPass?.value || parsed.pass || "").trim();
   if (!name) {
     setJoinError("Escribe tu nombre de usuario.");
     els.guestOnlyName?.focus();
@@ -2184,6 +2188,7 @@ async function joinAsOnlyGuestStep() {
   guestNameValue = name;
   guestEmailValue = "";
   guestModKeyValue = "";
+  reservedModTokenValue = "";
   localStorage.setItem("pydoit_guest_name", name);
   if (typeof syncGuestReactionProfileIfNeeded === "function") {
     syncGuestReactionProfileIfNeeded();
@@ -2192,12 +2197,13 @@ async function joinAsOnlyGuestStep() {
   const btn = document.getElementById("btnGuestOnlyJoin");
   if (btn) btn.disabled = true;
   setJoinError("");
-  setJoinStatus("Conectando como invitado...");
+  const allowAutoWait = Boolean(activeReservedInvite && activeReservedInvite.code === code);
+  setJoinStatus(allowAutoWait ? "Conectando a la reunión reservada..." : "Conectando como invitado...");
   try {
-    await joinViaShortCode(code, roomPassword);
+    await joinViaShortCodeWithAutoWait(code, roomPassword, allowAutoWait);
   } catch (err) {
     setJoinStatus("");
-    setJoinError(err.message);
+    if (err?.message !== "__reserved_wait_cancelled__") setJoinError(err.message);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -2222,12 +2228,21 @@ async function buildAndSendGuestModClaim() {
   if (!guestEmailValue) return;
   modClaimSentForConn = true;
   let modProof = "";
+  let roomModProof = "";
   const secret = (guestModKeyValue || "").trim();
   if (secret && typeof PydoCrypto !== "undefined" && typeof PydoCrypto.makeRoomAuthProof === "function") {
     try {
       modProof = await PydoCrypto.makeRoomAuthProof(secret, `mod:${guestEmailValue}`, selfId);
     } catch (_) {
       modProof = "";
+    }
+  }
+  const roomTok = (reservedModTokenValue || "").trim();
+  if (roomTok && typeof PydoCrypto !== "undefined" && typeof PydoCrypto.makeRoomAuthProof === "function") {
+    try {
+      roomModProof = await PydoCrypto.makeRoomAuthProof(roomTok, "roommod", selfId);
+    } catch (_) {
+      roomModProof = "";
     }
   }
   sendControl({
@@ -2237,6 +2252,7 @@ async function buildAndSendGuestModClaim() {
     email: guestEmailValue,
     isGuest: false,
     modProof,
+    roomModProof,
   });
 }
 
@@ -2269,8 +2285,10 @@ function readGuestProfile() {
 
 els.btnJoinShort.onclick = async () => {
   const { isGuest, email, name } = readGuestProfile();
-  const code = els.shortCodeIn.value.trim();
-  roomPassword = els.shortPassIn.value.trim();
+  const parsed = parseGuestReservedOrCodeInput(els.shortCodeIn.value);
+  const code = parsed.code;
+  roomPassword = (els.shortPassIn.value || parsed.pass || "").trim();
+  if (parsed.role === "mod" && parsed.modToken) reservedModTokenValue = parsed.modToken;
   if (!isGuest && !isValidEmailAddress(email)) {
     setJoinError("Escribe un correo electrónico válido para iniciar sesión.");
     els.guestEmail?.focus();
@@ -2288,12 +2306,13 @@ els.btnJoinShort.onclick = async () => {
   }
   els.btnJoinShort.disabled = true;
   setJoinError("");
+  const allowAutoWait = Boolean(activeReservedInvite && activeReservedInvite.code === code) || parsed.role === "mod";
   setJoinStatus("Conectando con la sala mediante enlace cifrado...");
   try {
-    await joinViaShortCode(code, roomPassword);
+    await joinViaShortCodeWithAutoWait(code, roomPassword, allowAutoWait);
   } catch (err) {
     setJoinStatus("");
-    setJoinError(err.message);
+    if (err?.message !== "__reserved_wait_cancelled__") setJoinError(err.message);
   } finally {
     els.btnJoinShort.disabled = false;
   }
@@ -5328,21 +5347,126 @@ if (els.btnExportAttendance) {
   };
 }
 
-// Enlace directo (#code=... o ?code=...)
-(function prefillGuestCodeFromURL() {
+// Enlace directo / reunión reservada (#invite=... / #mod=... / #code=...)
+function decodeGuestB64UrlJson(token) {
+  let b64 = String(token || "").trim().replaceAll("-", "+").replaceAll("_", "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function parseGuestReservedOrCodeInput(rawInput) {
+  const s = String(rawInput || "").trim();
+  if (!s) return { role: "", code: "", pass: "", room: "", modToken: "", scheduledAt: "" };
   try {
-    const hash = window.location.hash || "";
-    let code = "";
-    if (hash.includes("code=")) code = new URLSearchParams(hash.replace(/^#/, "")).get("code") || "";
-    if (!code && window.location.search) code = new URLSearchParams(window.location.search).get("code") || "";
-    code = code.trim();
-    if (code) {
-      if (els.shortCodeIn) els.shortCodeIn.value = code;
-      if (els.guestOnlyCode) els.guestOnlyCode.value = code;
-      showToast(`🔗 Código de sala precargado: ${code}`, true);
+    let params = null;
+    if (s.includes("#")) params = new URLSearchParams(s.slice(s.indexOf("#") + 1));
+    else if (s.includes("?")) params = new URLSearchParams(s.slice(s.indexOf("?") + 1));
+    else if (s.startsWith("invite=") || s.startsWith("mod=") || s.startsWith("code=")) params = new URLSearchParams(s);
+    if (params) {
+      const modTok = params.get("mod");
+      if (modTok) {
+        const d = decodeGuestB64UrlJson(modTok);
+        return { role: "mod", code: String(d.code || "").trim(), pass: String(d.pass || ""), room: String(d.room || ""), modToken: String(d.modToken || ""), scheduledAt: String(d.at || "") };
+      }
+      const invTok = params.get("invite");
+      if (invTok) {
+        const d = decodeGuestB64UrlJson(invTok);
+        return { role: "guest", code: String(d.code || "").trim(), pass: String(d.pass || ""), room: String(d.room || ""), modToken: "", scheduledAt: String(d.at || "") };
+      }
+      const codeOnly = params.get("code");
+      if (codeOnly) return { role: "", code: codeOnly.trim(), pass: "", room: "", modToken: "", scheduledAt: "" };
     }
   } catch (_) { }
-})();
+  return { role: "", code: s, pass: "", room: "", modToken: "", scheduledAt: "" };
+}
+
+document.getElementById("btnCancelReservedWait")?.addEventListener("click", () => {
+  reservedWaitCancelled = true;
+  document.getElementById("reservedWaitBox")?.classList.add("hidden");
+  setJoinStatus("");
+});
+
+async function joinViaShortCodeWithAutoWait(code, password, allowAutoWait = false) {
+  const waitBox = document.getElementById("reservedWaitBox");
+  const waitTxt = document.getElementById("reservedWaitText");
+  reservedWaitCancelled = false;
+  if (waitBox) waitBox.classList.add("hidden");
+  try {
+    return await joinViaShortCode(code, password);
+  } catch (err) {
+    const isTimeout = err && /Tiempo agotado/i.test(err.message || "");
+    if (!allowAutoWait || !isTimeout) throw err;
+    const roomLabel = activeReservedInvite?.room ? `«${activeReservedInvite.room}»` : `«${code}»`;
+    let attempt = 1;
+    while (!reservedWaitCancelled) {
+      attempt++;
+      if (waitBox) waitBox.classList.remove("hidden");
+      for (let sec = 5; sec >= 1 && !reservedWaitCancelled; sec--) {
+        if (waitTxt) waitTxt.textContent = `⏳ El anfitrión aún no inicia ${roomLabel}. Reintentando en ${sec}s (intento #${attempt})...`;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      if (reservedWaitCancelled) break;
+      if (waitTxt) waitTxt.textContent = `🔄 Buscando anfitrión para ${roomLabel} (intento #${attempt})...`;
+      try {
+        const res = await joinViaShortCode(code, password);
+        if (waitBox) waitBox.classList.add("hidden");
+        return res;
+      } catch (retryErr) {
+        if (!/Tiempo agotado/i.test(retryErr?.message || "")) {
+          if (waitBox) waitBox.classList.add("hidden");
+          throw retryErr;
+        }
+      }
+    }
+    if (waitBox) waitBox.classList.add("hidden");
+    throw new Error("__reserved_wait_cancelled__");
+  }
+}
+
+function applyReservedInviteFromURL() {
+  try {
+    const parsed = parseGuestReservedOrCodeInput(window.location.href);
+    if (!parsed.code) return;
+    activeReservedInvite = parsed;
+    if (els.shortCodeIn) els.shortCodeIn.value = parsed.code;
+    if (els.guestOnlyCode) els.guestOnlyCode.value = parsed.code;
+    if (parsed.pass) {
+      if (els.shortPassIn) els.shortPassIn.value = parsed.pass;
+      if (els.guestOnlyPass) els.guestOnlyPass.value = parsed.pass;
+    }
+    const whenTxt = parsed.scheduledAt
+      ? ` · 📅 ${new Date(parsed.scheduledAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
+      : "";
+    if (parsed.role === "mod") {
+      reservedModTokenValue = parsed.modToken || "";
+      const modBanner = document.getElementById("emailReservedBanner");
+      if (modBanner) {
+        modBanner.textContent = `🛡️ Invitación de Moderador para: ${parsed.room || parsed.code}${whenTxt}. Ingresa tu correo y nombre para entrar con permisos de moderación.`;
+        modBanner.classList.add("is-mod");
+        modBanner.classList.remove("hidden");
+      }
+      setGuestAuthMode("email");
+      showGuestStep("email");
+      if (els.guestEmail && !els.guestEmail.value) els.guestEmail.focus();
+      else els.guestName?.focus();
+    } else if (parsed.role === "guest") {
+      reservedModTokenValue = "";
+      const gBanner = document.getElementById("guestReservedBanner");
+      if (gBanner) {
+        gBanner.textContent = `📅 Reunión reservada: ${parsed.room || parsed.code}${whenTxt}. Escribe tu nombre para entrar.`;
+        gBanner.classList.remove("hidden");
+      }
+      setGuestAuthMode("guest");
+      showGuestStep("guest");
+      els.guestOnlyName?.focus();
+    } else {
+      showToast(`🔗 Código de sala precargado: ${parsed.code}`, true);
+    }
+  } catch (_) { }
+}
 
 // PWA Service Worker + Botón Instalar App
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
@@ -5364,6 +5488,7 @@ document.getElementById("btnInstallPWA")?.addEventListener("click", async () => 
 
 syncGuestModerationUI();
 syncGuestModQuickControls();
+applyReservedInviteFromURL();
 
 // --- Saved Rooms per Profile (Web Portal) ---
 
