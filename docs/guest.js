@@ -3229,9 +3229,9 @@ function syncRecordingAndTimerUI() {
     els.meetingTimerBadge.title = secs > 0 ? `Duración de la reunión: ${formatElapsedClock(secs)}` : "Inicia al conectarte a la sala";
   }
   const others = Array.from(remoteRecordingPeers).filter((id) => id !== selfId);
-  const isGuestMode = guestAuthMode === "guest";
+  const hideTopBar = guestAuthMode === "guest" || !canGuestModerate();
   if (els.recBadge) {
-    if (isGuestMode) {
+    if (hideTopBar) {
       els.recBadge.style.display = "none";
     } else if (isRecordingActive) {
       els.recBadge.style.display = "inline-flex";
@@ -4848,11 +4848,12 @@ function canGuestModerate() {
   return isGuestCoHost();
 }
 function syncGuestModeRestrictions(isGuestMode) {
-  // Barra superior: para invitado ocultar todo menos el botón Salir.
+  // Barra superior: para invitado o usuario web sin rol de moderador, ocultar todo menos el botón Salir.
+  const hideTopBar = isGuestMode || !canGuestModerate();
   for (const el of [els.meetingTimerBadge, els.connBadge, els.roomBadge, document.getElementById("btnOpenJoin")]) {
-    if (el) el.style.display = isGuestMode ? "none" : "";
+    if (el) el.style.display = hideTopBar ? "none" : "";
   }
-  if (isGuestMode && els.recBadge) els.recBadge.style.display = "none";
+  if (hideTopBar && els.recBadge) els.recBadge.style.display = "none";
 
   // Controles de llamada: invitado no abre pizarra, graba ni genera subtítulos.
   if (els.btnWhiteboard) els.btnWhiteboard.style.display = isGuestMode ? "none" : "";
@@ -4934,24 +4935,13 @@ function syncGuestModerationUI() {
   }
   const dcOpen = Boolean(controlDC && controlDC.readyState === "open");
   if (els.modRoleBadge) {
-    if (isGuestMode || !dcOpen || !emailNorm) {
+    if (isGuestMode || !dcOpen || !emailNorm || !canMod) {
       els.modRoleBadge.classList.add("hidden");
     } else {
       els.modRoleBadge.classList.remove("hidden");
       els.modRoleBadge.classList.remove("is-verified", "is-needs-key", "is-participant");
-      if (guestModerators.has(selfId)) {
-        els.modRoleBadge.textContent = "🛡️ Moderador";
-        els.modRoleBadge.classList.add("is-verified");
-      } else if (lastModClaimCode === "secret-expired") {
-        els.modRoleBadge.textContent = "⛔ Clave caducada";
-        els.modRoleBadge.classList.add("is-needs-key");
-      } else if (inList && guestHasModSecret) {
-        els.modRoleBadge.textContent = "🔑 Validar MOD";
-        els.modRoleBadge.classList.add("is-needs-key");
-      } else {
-        els.modRoleBadge.textContent = "👤 Participante";
-        els.modRoleBadge.classList.add("is-participant");
-      }
+      els.modRoleBadge.textContent = "🛡️ Moderador";
+      els.modRoleBadge.classList.add("is-verified");
     }
   }
   if (els.modClaimBanner && els.modClaimBannerText && els.modClaimInlineForm) {
