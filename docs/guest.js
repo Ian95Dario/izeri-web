@@ -5406,6 +5406,9 @@ function parseGuestReservedOrCodeInput(rawInput) {
       if (codeOnly) return { role: "", code: codeOnly.trim(), pass: "", room: "", modToken: "", scheduledAt: "" };
     }
   } catch (_) { }
+  if (s.includes("://") || s.includes("/")) {
+    return { role: "", code: "", pass: "", room: "", modToken: "", scheduledAt: "" };
+  }
   return { role: "", code: s, pass: "", room: "", modToken: "", scheduledAt: "" };
 }
 

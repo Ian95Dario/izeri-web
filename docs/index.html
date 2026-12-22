@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css" />
+  <link rel="stylesheet" href="./guest.css?v=23" />
 </head>
 
 <body>
@@ -480,30 +480,6 @@
           </div>
         </div>
 
-        <div class="landing-features-grid">
-          <div class="landing-feature-item">
-            <span class="lf-icon">🔒</span>
-            <div>
-              <strong>Sin cuentas ni servidores</strong>
-              <p>Conexión P2P directa y cifrada desde tu navegador.</p>
-            </div>
-          </div>
-          <div class="landing-feature-item">
-            <span class="lf-icon">🖥️</span>
-            <div>
-              <strong>Pantalla y pizarra en vivo</strong>
-              <p>Comparte pantalla, pizarra colaborativa, chat y archivos.</p>
-            </div>
-          </div>
-          <div class="landing-feature-item">
-            <span class="lf-icon">🔗</span>
-            <div>
-              <strong>Acceso directo en 1 clic</strong>
-              <p>Solo abre el enlace reservado cuando comience tu reunión.</p>
-            </div>
-          </div>
-        </div>
-
         <div id="pwaInstallRow" class="entry-footer hidden">
           <button id="btnInstallPWA" class="btn subtle" type="button">📲 Instalar Izeri como App</button>
         </div>
@@ -522,12 +498,16 @@
         <div class="stack">
           <button id="btnRejoinActiveInvite" class="btn primary full-width hidden" type="button">🔄 Reingresar a esta
             reunión</button>
-          <button id="btnGoToLandingHome" class="btn full-width" type="button">🏠 Ir a la portada / otro enlace</button>
+          <button id="btnGoToLandingHome" class="btn full-width" type="button">🏠 Volver al inicio</button>
         </div>
       </div>
 
       <!-- VENTANA 2A: Correo electrónico (para enlace de moderador) -->
       <div id="guestStepEmail" class="hidden">
+        <div class="entry-brand-center">
+          <img class="brand-logo" src="./logo.png" alt="Izeri" />
+          <span>Izeri</span>
+        </div>
         <div class="step-topbar">
           <button id="btnGuestBackFromEmail" class="btn subtle" type="button">← Volver</button>
           <span class="hint" style="margin:0">Acceso de Moderador</span>
@@ -621,6 +601,10 @@
 
       <!-- VENTANA 2B: Entrar como invitado (nombre, código y contraseña) -->
       <div id="guestStepGuest" class="hidden">
+        <div class="entry-brand-center">
+          <img class="brand-logo" src="./logo.png" alt="Izeri" />
+          <span>Izeri</span>
+        </div>
         <div class="step-topbar">
           <button id="btnGuestBackFromGuest" class="btn subtle" type="button">← Volver</button>
           <span class="tag guest">Sin Host · Sin moderación</span>
@@ -946,7 +930,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=22"></script>
+  <script src="./guest.js?v=23"></script>
 </body>
 
 </html>
