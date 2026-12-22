@@ -2031,9 +2031,32 @@ els.btnLeave.onclick = () => {
 };
 
 els.btnOpenJoin.onclick = () => {
+  const inCall = Boolean(pc || (controlDC && controlDC.readyState !== "closed") || guestWasConnectedToHost);
+  if (inCall && guestAuthMode === "email" && canGuestModerate()) {
+    clearTimeout(hostDisconnectTimer);
+    hostDisconnectTimer = null;
+    guestWasConnectedToHost = false;
+    guestManualTeardown = true;
+    teardownPeerConnection();
+    guestManualTeardown = false;
+    if (typeof captionsEnabled !== "undefined" && captionsEnabled && typeof stopLiveCaptions === "function") {
+      stopLiveCaptions();
+    }
+    if (typeof closeSettingsModal === "function") closeSettingsModal();
+    els.layoutModal?.classList.add("hidden");
+    if (els.guestVerifiedBadge && guestEmailValue) {
+      els.guestVerifiedBadge.textContent = `📧 ${guestEmailValue}`;
+    }
+    setJoinError("");
+    setJoinStatus("");
+    showGuestStep(isValidEmailAddress(guestEmailValue) ? "connect" : "choice");
+    els.joinOverlay.classList.remove("hidden");
+    showToast("Llamada cerrada. Elige o únete a una sala.", true);
+    return;
+  }
   setJoinError("");
   setJoinStatus("");
-  showGuestStep("choice");
+  showGuestStep(guestAuthMode === "email" && isValidEmailAddress(guestEmailValue) ? "connect" : "choice");
   els.joinOverlay.classList.remove("hidden");
 };
 
