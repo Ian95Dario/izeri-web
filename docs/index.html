@@ -27,6 +27,8 @@
       <span id="recBadge" class="pill pill-rec" style="display:none" title="Grabación en curso">🔴 REC</span>
       <span id="connBadge" class="pill">Sin conectar</span>
       <span id="roomBadge" class="pill">Sala: -</span>
+      <button id="modRoleBadge" class="pill mod-role-pill hidden" type="button"
+        title="Estado de tu correo en la Whitelist del Host">📧 Sesión</button>
       <button id="btnOpenJoin" class="btn subtle-pill-btn" type="button">Conectar / Código</button>
       <button id="btnLeave" class="btn danger-btn" type="button" disabled>Salir</button>
     </div>
@@ -42,18 +44,33 @@
         <span id="countdownBannerText">⏳ 05:00</span>
         <button id="btnStopCountdown" class="btn subtle-btn" type="button" style="display:none">✕ Detener</button>
       </div>
+      <div id="modClaimBanner" class="mod-claim-banner hidden" role="status">
+        <span id="modClaimBannerText">🔑 Verificación de moderador</span>
+        <div id="modClaimInlineForm" class="mod-claim-inline-form hidden">
+          <input id="modClaimInlineKey" type="password" autocomplete="off"
+            placeholder="Clave secreta de moderador" />
+          <button id="btnToggleInlineModKey" class="btn subtle-btn" type="button"
+            title="Mostrar u ocultar clave">👁️</button>
+          <button id="btnVerifyInlineModKey" class="btn primary subtle-btn" type="button">🛡️ Verificar</button>
+        </div>
+        <button id="btnDismissModBanner" class="btn subtle-btn" type="button" title="Ocultar aviso">✕</button>
+      </div>
       <div id="modQuickBar" class="mod-quick-bar hidden">
         <button id="btnMuteAll" class="btn subtle-btn" type="button" title="Silenciar micrófonos de toda la sala">🔇
           Silenciar a todos</button>
         <button id="btnRoomLockToggle" class="btn subtle-btn" type="button"
           title="Bloquear o permitir nuevas entradas a la sala">🔓 Candado: Abierta</button>
-        <div class="mod-countdown-group">
-          <select id="countdownMinutesSelect" title="Duración de cuenta regresiva compartida">
-            <option value="5">⏳ 5 min</option>
-            <option value="10">⏳ 10 min</option>
-            <option value="15">⏳ 15 min</option>
-            <option value="30">⏳ 30 min</option>
-          </select>
+        <div class="mod-countdown-group" title="Duración de cuenta regresiva compartida en minutos">
+          <span class="mod-countdown-icon">⏳</span>
+          <div class="mod-countdown-stepper">
+            <button id="btnCountdownMinus" class="stepper-btn" type="button" title="Disminuir 1 minuto"
+              aria-label="Disminuir 1 minuto">−</button>
+            <input id="countdownMinutesInput" type="number" min="1" max="999" step="1" value="5" inputmode="numeric"
+              aria-label="Minutos del cronómetro" />
+            <span class="mod-countdown-unit">min</span>
+            <button id="btnCountdownPlus" class="stepper-btn" type="button" title="Aumentar 1 minuto"
+              aria-label="Aumentar 1 minuto">+</button>
+          </div>
           <button id="btnStartCountdown" class="btn subtle-btn" type="button">Iniciar</button>
         </div>
       </div>
@@ -111,65 +128,77 @@
 
         <div class="video-card screen-card whiteboard-card" id="whiteboardCard" style="display:none">
           <div class="wb-toolbar">
-            <div class="wb-group wb-tools">
-              <button class="screen-tool-btn wb-tool active" data-wb-tool="pen" type="button" title="Lápiz">✏️
-                Lápiz</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="highlighter" type="button"
-                title="Resaltador">🖍️</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="eraser" type="button" title="Borrador">🧹</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="text" type="button"
-                title="Texto (clic para escribir)">T</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="line" type="button" title="Línea">─</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="arrow" type="button" title="Flecha">➔</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="rect" type="button" title="Rectángulo">□</button>
-              <button class="screen-tool-btn wb-tool" data-wb-tool="circle" type="button" title="Círculo">○</button>
-            </div>
-            <div class="wb-group wb-style">
-              <button class="wb-color active" data-color="#0f172a" type="button" title="Negro"
-                style="background:#0f172a"></button>
-              <button class="wb-color" data-color="#ffffff" type="button" title="Blanco"
-                style="background:#ffffff"></button>
-              <button class="wb-color" data-color="#2563eb" type="button" title="Azul"
-                style="background:#2563eb"></button>
-              <button class="wb-color" data-color="#dc2626" type="button" title="Rojo"
-                style="background:#dc2626"></button>
-              <button class="wb-color" data-color="#16a34a" type="button" title="Verde"
-                style="background:#16a34a"></button>
-              <button class="wb-color" data-color="#ea580c" type="button" title="Naranja"
-                style="background:#ea580c"></button>
-              <button class="wb-color" data-color="#9333ea" type="button" title="Morado"
-                style="background:#9333ea"></button>
-              <select id="wbSize" class="wb-select" title="Grosor del trazo">
-                <option value="2.5">Fino</option>
-                <option value="5" selected>Medio</option>
-                <option value="10">Grueso</option>
-                <option value="18">Extra</option>
-              </select>
-              <select id="wbBg" class="wb-select" title="Fondo de pizarra">
-                <option value="white">Blanco</option>
-                <option value="grid">Cuadrícula</option>
-                <option value="dots">Puntos</option>
-                <option value="dark">Oscuro</option>
-              </select>
-              <button id="btnWbImage" class="screen-tool-btn" type="button"
-                title="Insertar imagen (o pega con Ctrl+V)">🖼️</button>
-              <input id="wbImageInput" type="file" accept="image/*" style="display:none" />
-            </div>
-            <div class="wb-group wb-actions">
-              <button id="btnWbUndo" class="screen-tool-btn" type="button" title="Deshacer (Ctrl+Z)">↩️</button>
-              <button id="btnWbRedo" class="screen-tool-btn" type="button" title="Rehacer (Ctrl+Y)">↪️</button>
-              <div class="wb-pages" title="Páginas de la pizarra">
-                <button id="btnWbPrevPage" class="screen-tool-btn" type="button" title="Página anterior">◀</button>
-                <span id="wbPageLabel" class="wb-page-label">1 / 1</span>
-                <button id="btnWbNextPage" class="screen-tool-btn" type="button" title="Página siguiente">▶</button>
-                <button id="btnWbAddPage" class="screen-tool-btn" type="button" title="Nueva página">+</button>
+            <div class="wb-topbar">
+              <div class="wb-topbar-left">
+                <span class="wb-topbar-title">🎨 Pizarra</span>
+                <button id="btnWbToolsToggle" class="screen-tool-btn wb-tools-toggle" type="button"
+                  aria-expanded="true" title="Mostrar u ocultar herramientas de pizarra">🛠️ Herramientas ▾</button>
               </div>
-              <button id="btnWbLock" class="screen-tool-btn" type="button" title="Estado de bloqueo de edición">🔓
-                Todos</button>
-              <button id="btnWbClear" class="screen-tool-btn" type="button" title="Limpiar página actual">🗑️</button>
-              <button id="btnWbSave" class="screen-tool-btn" type="button" title="Descargar PNG">💾</button>
-              <button id="btnWbFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
-              <button id="btnWbClose" class="screen-tool-btn" type="button" title="Cerrar pizarra">✕</button>
+              <div class="wb-topbar-right">
+                <button id="btnWbFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
+                <button id="btnWbClose" class="screen-tool-btn" type="button"
+                  title="Cerrar pizarra (Host/Moderador)">✕</button>
+              </div>
+            </div>
+            <div id="wbToolsPanel" class="wb-tools-panel">
+              <div class="wb-group wb-tools">
+                <button class="screen-tool-btn wb-tool active" data-wb-tool="pen" type="button" title="Lápiz">✏️
+                  Lápiz</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="highlighter" type="button"
+                  title="Resaltador">🖍️</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="eraser" type="button" title="Borrador">🧹</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="text" type="button"
+                  title="Texto (clic para escribir)">T</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="line" type="button" title="Línea">─</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="arrow" type="button" title="Flecha">➔</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="rect" type="button" title="Rectángulo">□</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="circle" type="button" title="Círculo">○</button>
+              </div>
+              <div class="wb-group wb-style">
+                <button class="wb-color active" data-color="#0f172a" type="button" title="Negro"
+                  style="background:#0f172a"></button>
+                <button class="wb-color" data-color="#ffffff" type="button" title="Blanco"
+                  style="background:#ffffff"></button>
+                <button class="wb-color" data-color="#2563eb" type="button" title="Azul"
+                  style="background:#2563eb"></button>
+                <button class="wb-color" data-color="#dc2626" type="button" title="Rojo"
+                  style="background:#dc2626"></button>
+                <button class="wb-color" data-color="#16a34a" type="button" title="Verde"
+                  style="background:#16a34a"></button>
+                <button class="wb-color" data-color="#ea580c" type="button" title="Naranja"
+                  style="background:#ea580c"></button>
+                <button class="wb-color" data-color="#9333ea" type="button" title="Morado"
+                  style="background:#9333ea"></button>
+                <select id="wbSize" class="wb-select" title="Grosor del trazo">
+                  <option value="2.5">Fino</option>
+                  <option value="5" selected>Medio</option>
+                  <option value="10">Grueso</option>
+                  <option value="18">Extra</option>
+                </select>
+                <select id="wbBg" class="wb-select" title="Fondo de pizarra">
+                  <option value="white">Blanco</option>
+                  <option value="grid">Cuadrícula</option>
+                  <option value="dots">Puntos</option>
+                  <option value="dark">Oscuro</option>
+                </select>
+                <button id="btnWbImage" class="screen-tool-btn" type="button"
+                  title="Insertar imagen (o pega con Ctrl+V)">🖼️</button>
+                <input id="wbImageInput" type="file" accept="image/*" style="display:none" />
+              </div>
+              <div class="wb-group wb-actions">
+                <button id="btnWbUndo" class="screen-tool-btn" type="button" title="Deshacer (Ctrl+Z)">↩️</button>
+                <button id="btnWbRedo" class="screen-tool-btn" type="button" title="Rehacer (Ctrl+Y)">↪️</button>
+                <div class="wb-pages" title="Páginas de la pizarra">
+                  <button id="btnWbPrevPage" class="screen-tool-btn" type="button" title="Página anterior">◀</button>
+                  <span id="wbPageLabel" class="wb-page-label">1 / 1</span>
+                  <button id="btnWbNextPage" class="screen-tool-btn" type="button" title="Página siguiente">▶</button>
+                  <button id="btnWbAddPage" class="screen-tool-btn" type="button" title="Nueva página">+</button>
+                </div>
+                <button id="btnWbLock" class="screen-tool-btn" type="button" title="Estado de bloqueo de edición">🔓
+                  Todos</button>
+                <button id="btnWbClear" class="screen-tool-btn" type="button" title="Limpiar página actual">🗑️</button>
+                <button id="btnWbSave" class="screen-tool-btn" type="button" title="Descargar PNG">💾</button>
+              </div>
             </div>
           </div>
           <div class="wb-canvas-wrap" id="wbCanvasWrap">
@@ -370,12 +399,18 @@
         </summary>
         <div class="card-body">
           <div id="pollComposer" class="poll-composer hidden">
-            <input id="pollQuestionIn" type="text" maxlength="120" placeholder="Pregunta de la encuesta..." />
-            <input id="pollOptionsIn" type="text" maxlength="200"
-              placeholder="Opciones separadas por coma (ej. Sí, No, Tal vez)" />
+            <div class="poll-composer-head">
+              <span>📊 Nueva encuesta</span>
+              <span id="pollOptionsCount" class="muted" style="font-size:0.74rem">2/6 opciones</span>
+            </div>
+            <input id="pollQuestionIn" type="text" maxlength="120" placeholder="Escribe la pregunta de la encuesta..." />
+            <div id="pollOptionsList" class="poll-options-list"></div>
             <div class="poll-composer-actions">
-              <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
-              <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+              <button id="btnAddPollOption" class="btn subtle-btn" type="button">+ Agregar opción</button>
+              <div class="poll-composer-right">
+                <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
+                <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+              </div>
             </div>
           </div>
           <div id="pollsContainer" class="polls-container"></div>
@@ -474,13 +509,13 @@
           <label>Clave de moderador (si tu correo está en la Whitelist)
             <div class="row-input-btn">
               <input id="guestModKey" type="password" autocomplete="off"
-                placeholder="Opcional · déjalo vacío si eres participante" />
+                placeholder="Requerida para moderar · vacía si solo participas" />
               <button id="btnToggleGuestModKey" class="btn" type="button" title="Mostrar u ocultar clave">👁️</button>
             </div>
           </label>
           <label class="checkbox-row" style="margin-top:2px">
             <input id="rememberGuestProfile" type="checkbox" checked />
-            <span>Recordar mi correo y nombre en este navegador</span>
+            <span>Recordar mi correo, nombre y clave en este navegador</span>
           </label>
           <button id="btnGuestVerifyEmail" class="btn primary full-width" type="button">Continuar →</button>
         </div>
@@ -791,6 +826,8 @@
             visuales (entradas, mano levantada, chat)</label>
           <label class="checkbox-row"><input id="cfgNotifySound" type="checkbox" /> Reproducir tono sutil al recibir
             avisos</label>
+          <label class="checkbox-row"><input id="cfgReactionSounds" type="checkbox" checked /> Reproducir sonido en las
+            reacciones</label>
         </div>
         <div id="cfgCaptionLangSection">
           <hr class="cfg-sep" />
@@ -866,7 +903,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=10"></script>
+  <script src="./guest.js?v=13"></script>
 </body>
 
 </html>

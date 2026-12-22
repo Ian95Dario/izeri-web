@@ -59,7 +59,10 @@ const selfId = "web-" + randomId(5);
 let guestAuthMode = localStorage.getItem("pydoit_guest_auth_mode") === "guest" ? "guest" : "email";
 let guestNameValue = localStorage.getItem("pydoit_guest_name") || "Invitado";
 let guestEmailValue = (localStorage.getItem("pydoit_guest_email") || "").trim().toLowerCase();
-let guestModKeyValue = "";
+let guestModKeyValue = localStorage.getItem("pydoit_guest_mod_key") || "";
+let lastModClaimCode = "";
+let modBannerDismissed = false;
+let modClaimSentForConn = false;
 let roomPassword = "";
 let hostPeerId = "";
 let pc = null;
@@ -171,7 +174,7 @@ const DEFAULT_SETTINGS = {
   echoCancellation: true, noiseSuppression: true, autoGainControl: true, mirrorLocalCam: true, camBgEffect: "none",
   joinMicAuto: false, joinCamAuto: false,
   recQuality: "720p", recIncludeWatermark: false, recIncludeCursors: true,
-  notifyToasts: true, notifySound: false, captionLang: "es-MX",
+  notifyToasts: true, notifySound: false, reactionSounds: true, captionLang: "es-MX",
   screenFitDefault: "contain", localPreviewCompact: true, enableShortcuts: true, pushToTalk: true,
   turnUrl: "", turnUser: "", turnPass: "",
 };
@@ -249,6 +252,7 @@ const els = {
   cfgRecCursors: document.getElementById("cfgRecCursors"),
   cfgNotifyToasts: document.getElementById("cfgNotifyToasts"),
   cfgNotifySound: document.getElementById("cfgNotifySound"),
+  cfgReactionSounds: document.getElementById("cfgReactionSounds"),
   cfgScreenFit: document.getElementById("cfgScreenFit"),
   cfgLocalPreviewCompact: document.getElementById("cfgLocalPreviewCompact"),
   cfgEnableShortcuts: document.getElementById("cfgEnableShortcuts"),
@@ -267,8 +271,10 @@ const els = {
   modQuickBar: document.getElementById("modQuickBar"),
   btnMuteAll: document.getElementById("btnMuteAll"),
   btnRoomLockToggle: document.getElementById("btnRoomLockToggle"),
-  countdownMinutesSelect: document.getElementById("countdownMinutesSelect"),
+  countdownMinutesInput: document.getElementById("countdownMinutesInput"),
   btnStartCountdown: document.getElementById("btnStartCountdown"),
+  btnWbToolsToggle: document.getElementById("btnWbToolsToggle"),
+  btnWbClose: document.getElementById("btnWbClose"),
   btnPiP: document.getElementById("btnPiP"),
   btnExportAttendance: document.getElementById("btnExportAttendance"),
   guestPrejoinBox: document.getElementById("guestPrejoinBox"),
@@ -302,7 +308,9 @@ const els = {
   btnExportMinutes: document.getElementById("btnExportMinutes"),
   pollComposer: document.getElementById("pollComposer"),
   pollQuestionIn: document.getElementById("pollQuestionIn"),
-  pollOptionsIn: document.getElementById("pollOptionsIn"),
+  pollOptionsList: document.getElementById("pollOptionsList"),
+  pollOptionsCount: document.getElementById("pollOptionsCount"),
+  btnAddPollOption: document.getElementById("btnAddPollOption"),
   btnCancelPoll: document.getElementById("btnCancelPoll"),
   btnLaunchPoll: document.getElementById("btnLaunchPoll"),
   pollsContainer: document.getElementById("pollsContainer"),
@@ -354,6 +362,14 @@ const els = {
   guestOnlyPass: document.getElementById("guestOnlyPass"),
   guestModKey: document.getElementById("guestModKey"),
   btnToggleGuestModKey: document.getElementById("btnToggleGuestModKey"),
+  modRoleBadge: document.getElementById("modRoleBadge"),
+  modClaimBanner: document.getElementById("modClaimBanner"),
+  modClaimBannerText: document.getElementById("modClaimBannerText"),
+  modClaimInlineForm: document.getElementById("modClaimInlineForm"),
+  modClaimInlineKey: document.getElementById("modClaimInlineKey"),
+  btnToggleInlineModKey: document.getElementById("btnToggleInlineModKey"),
+  btnVerifyInlineModKey: document.getElementById("btnVerifyInlineModKey"),
+  btnDismissModBanner: document.getElementById("btnDismissModBanner"),
   shortCodeIn: document.getElementById("shortCodeIn"),
   shortPassIn: document.getElementById("shortPassIn"),
   btnJoinShort: document.getElementById("btnJoinShort"),
@@ -375,9 +391,23 @@ function initials(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
+let sharedSfxAudioCtx = null;
+function getSharedSfxAudioCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!sharedSfxAudioCtx || sharedSfxAudioCtx.state === "closed") {
+    sharedSfxAudioCtx = new AC();
+  }
+  if (sharedSfxAudioCtx.state === "suspended") {
+    sharedSfxAudioCtx.resume().catch(() => { });
+  }
+  return sharedSfxAudioCtx;
+}
+
 function playNotificationDing() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = getSharedSfxAudioCtx();
+    if (!ctx) return;
     const osc = ctx.createOscillator(), gain = ctx.createGain();
     osc.type = "sine";
     osc.frequency.setValueAtTime(660, ctx.currentTime);
@@ -386,7 +416,95 @@ function playNotificationDing() {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
     osc.connect(gain); gain.connect(ctx.destination);
     osc.start(); osc.stop(ctx.currentTime + 0.24);
-    setTimeout(() => ctx.close().catch(() => { }), 350);
+  } catch (_) { }
+}
+
+function playCountdownBell() {
+  try {
+    const ctx = getSharedSfxAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const ring = (offset) => {
+      const partials = [
+        [880, 0.14, 1.0],
+        [1318.5, 0.07, 0.75],
+        [1760, 0.05, 0.65],
+        [2637, 0.025, 0.45],
+      ];
+      for (const [freq, peak, dur] of partials) {
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + offset);
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.linearRampToValueAtTime(peak, now + offset + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(now + offset); osc.stop(now + offset + dur + 0.03);
+      }
+    };
+    ring(0);
+    ring(0.45);
+  } catch (_) { }
+}
+
+function playToneStep(ctx, freq, startOffset, dur, peak = 0.07, type = "sine", endFreq = null) {
+  const now = ctx.currentTime + startOffset;
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  osc.connect(gain); gain.connect(ctx.destination);
+  osc.start(now); osc.stop(now + dur + 0.02);
+}
+
+function playReactionSound(emoji) {
+  if (appSettings.reactionSounds === false) return;
+  try {
+    const ctx = getSharedSfxAudioCtx();
+    if (!ctx) return;
+    const e = String(emoji || "").trim();
+    if (e === "👏" || e === "🙌") {
+      const len = Math.floor(ctx.sampleRate * 0.06);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+      for (const off of [0, 0.09, 0.18, 0.27]) {
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const filter = ctx.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = 1400 + off * 900; filter.Q.value = 1.2;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.11, ctx.currentTime + off);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + off + 0.06);
+        src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+        src.start(ctx.currentTime + off);
+      }
+      return;
+    }
+    if (["🎉", "🥳", "🎊", "✨", "🚀", "🔥", "💯", "🏆"].includes(e)) {
+      playToneStep(ctx, 523.25, 0, 0.11, 0.06, "triangle");
+      playToneStep(ctx, 659.25, 0.06, 0.11, 0.06, "triangle");
+      playToneStep(ctx, 783.99, 0.12, 0.12, 0.06, "triangle");
+      playToneStep(ctx, 1046.5, 0.18, 0.22, 0.07, "sine");
+      return;
+    }
+    if (["❤️", "🫶", "😍", "🤩", "🥰", "💖", "🙏"].includes(e)) {
+      playToneStep(ctx, 698.46, 0, 0.16, 0.06, "sine");
+      playToneStep(ctx, 880, 0.07, 0.24, 0.065, "sine");
+      return;
+    }
+    if (["😂", "🤣", "😅", "😜"].includes(e)) {
+      playToneStep(ctx, 520, 0, 0.08, 0.06, "triangle", 780);
+      playToneStep(ctx, 620, 0.08, 0.11, 0.06, "triangle", 940);
+      return;
+    }
+    if (["👎", "😢", "🤦", "⚠️"].includes(e)) {
+      playToneStep(ctx, 392, 0, 0.12, 0.055, "sine", 330);
+      playToneStep(ctx, 311, 0.1, 0.18, 0.055, "sine", 247);
+      return;
+    }
+    playToneStep(ctx, 587.33, 0, 0.12, 0.06, "sine", 880);
   } catch (_) { }
 }
 
@@ -503,6 +621,9 @@ function teardownPeerConnection() {
   guestHasModSecret = false;
   guestModerators.clear();
   peerEmails.clear();
+  lastModClaimCode = "";
+  modBannerDismissed = false;
+  modClaimSentForConn = false;
   spotlightPeerId = "";
   spotlightByName = "";
   guestRoomLocked = false;
@@ -873,18 +994,29 @@ function wireControlChannel(dc) {
         }
         spotlightPeerId = cm.spotlightPeerId || "";
         spotlightByName = cm.name || "";
+        if (guestAuthMode === "email" && guestEmailValue && !modClaimSentForConn) {
+          buildAndSendGuestModClaim();
+        }
         syncGuestModerationUI(); refreshStageLayout();
         break;
 
       case "mod-claim-result":
         if (cm.to && cm.to !== selfId) break;
+        lastModClaimCode = cm.text || "";
         if (cm.text === "verified") {
+          modBannerDismissed = true;
           showToast(`🛡️ Permisos de moderación activados para ${cm.email || guestEmailValue}`, true);
+        } else if (cm.text === "missing-secret") {
+          modBannerDismissed = false;
+          showToast("🔑 Tu correo está en la Whitelist. Ingresa la clave secreta de moderador.", true);
         } else if (cm.text === "invalid-secret") {
+          modBannerDismissed = false;
           showToast("🔐 Tu correo está en la Whitelist, pero la clave de moderador es incorrecta.", true);
         } else if (cm.text === "secret-expired") {
+          modBannerDismissed = false;
           showToast("⛔ La clave de moderador del Host caducó. Debe actualizar Izeri.", true);
         } else if (cm.text === "not-whitelisted") {
+          modBannerDismissed = false;
           showToast("ℹ️ Tu correo no está en la Whitelist de moderación; entraste como participante.", false);
         }
         syncGuestModerationUI(); break;
@@ -2038,6 +2170,7 @@ els.guestOnlyPass?.addEventListener("keydown", (e) => { if (e.key === "Enter") {
 async function buildAndSendGuestModClaim() {
   if (!controlDC || controlDC.readyState !== "open") return;
   if (guestAuthMode === "guest") {
+    modClaimSentForConn = true;
     sendControl({
       type: "mod-claim",
       from: selfId,
@@ -2047,6 +2180,7 @@ async function buildAndSendGuestModClaim() {
     return;
   }
   if (!guestEmailValue) return;
+  modClaimSentForConn = true;
   let modProof = "";
   const secret = (guestModKeyValue || "").trim();
   if (secret && typeof PydoCrypto !== "undefined" && typeof PydoCrypto.makeRoomAuthProof === "function") {
@@ -2077,9 +2211,16 @@ function readGuestProfile() {
   if (name) guestNameValue = name;
   if (remember) {
     if (!isGuest && email) localStorage.setItem("pydoit_guest_email", email);
+    if (!isGuest) {
+      if (guestModKeyValue) localStorage.setItem("pydoit_guest_mod_key", guestModKeyValue);
+      else localStorage.removeItem("pydoit_guest_mod_key");
+    }
     if (name) localStorage.setItem("pydoit_guest_name", name);
   } else {
-    if (!isGuest) localStorage.removeItem("pydoit_guest_email");
+    if (!isGuest) {
+      localStorage.removeItem("pydoit_guest_email");
+      localStorage.removeItem("pydoit_guest_mod_key");
+    }
     localStorage.removeItem("pydoit_guest_name");
   }
   syncLocalMediaUI();
@@ -2168,6 +2309,7 @@ els.btnCopyAnswer.onclick = async () => {
 };
 
 if (els.guestEmail) els.guestEmail.value = guestEmailValue;
+if (els.guestModKey && guestModKeyValue) els.guestModKey.value = guestModKeyValue;
 const savedGuestName = localStorage.getItem("pydoit_guest_name") || "";
 els.guestName.value = savedGuestName;
 if (els.guestOnlyName) els.guestOnlyName.value = savedGuestName;
@@ -2204,6 +2346,13 @@ function refreshStageLayout() {
   }
   for (const c of visibleCards) {
     c.classList.toggle("is-featured", c === featured);
+  }
+  if (els.whiteboardCard && els.whiteboardCard.style.display !== "none" && typeof setWhiteboardToolsCollapsed === "function") {
+    const wbIsFeatured = els.whiteboardCard.classList.contains("is-featured");
+    if (wbLastFeaturedState !== wbIsFeatured) {
+      wbLastFeaturedState = wbIsFeatured;
+      setWhiteboardToolsCollapsed(!wbIsFeatured);
+    }
   }
 }
 
@@ -2526,6 +2675,18 @@ let wbTool = "pen", wbColor = "#0f172a", wbBgMode = "white";
 let wbPageIdx = 0, wbPageCount = 1, wbPagesOps = [[]], wbRedoStacks = [[]];
 let wbLocked = false, wbDrawing = false, wbStartPt = null, wbLastPt = null, wbPreviewPt = null;
 let wbCurrentOpId = "", wbLastCursorSentAt = 0, wbClearArmedTimer = null, wbPendingTextPt = null;
+let wbToolsCollapsed = false, wbLastFeaturedState = null;
+function setWhiteboardToolsCollapsed(collapsed) {
+  wbToolsCollapsed = Boolean(collapsed);
+  if (els.whiteboardCard) els.whiteboardCard.classList.toggle("wb-tools-collapsed", wbToolsCollapsed);
+  if (els.btnWbToolsToggle) {
+    els.btnWbToolsToggle.setAttribute("aria-expanded", wbToolsCollapsed ? "false" : "true");
+    els.btnWbToolsToggle.textContent = wbToolsCollapsed ? "🛠️ Herramientas ▸" : "🛠️ Herramientas ▾";
+  }
+}
+if (els.btnWbToolsToggle) {
+  els.btnWbToolsToggle.onclick = (e) => { e.stopPropagation(); setWhiteboardToolsCollapsed(!wbToolsCollapsed); };
+}
 const wbCursors = new Map();
 const wbImageCache = new Map();
 const WB_CURSOR_PALETTE = ["#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9333ea", "#0891b2"];
@@ -2681,9 +2842,19 @@ function syncWhiteboardPagesUI() {
   if (els.btnWbNextPage) els.btnWbNextPage.disabled = wbPageIdx >= wbPageCount - 1 || !canEditWhiteboard();
 }
 
+function canCloseWhiteboard() {
+  return canGuestModerate();
+}
+
 function syncWhiteboardLockUI() {
   const canEdit = canEditWhiteboard();
+  const canClose = canCloseWhiteboard();
+  const isOpen = els.whiteboardCard && els.whiteboardCard.style.display !== "none";
   els.whiteboardCard.classList.toggle("is-locked-guest", !canEdit);
+  if (els.btnWbClose) els.btnWbClose.style.display = canClose ? "" : "none";
+  if (els.btnWhiteboardLabel) {
+    els.btnWhiteboardLabel.textContent = isOpen ? (canClose ? "Cerrar pizarra" : "Pizarra activa") : "Pizarra";
+  }
   if (els.btnWbLock) {
     els.btnWbLock.textContent = wbLocked ? "🔒 Solo host" : "🔓 Todos";
     els.btnWbLock.classList.toggle("active", wbLocked);
@@ -2708,6 +2879,7 @@ function syncWhiteboardLockUI() {
 function resetWhiteboardState() {
   wbPageIdx = 0; wbPageCount = 1; wbPagesOps = [[]]; wbRedoStacks = [[]];
   wbBgMode = "white"; wbLocked = false; wbCursors.clear();
+  wbLastFeaturedState = null;
   if (els.wbBg) els.wbBg.value = "white";
   renderWhiteboardBg(); renderWhiteboardDraw(); renderWhiteboardOverlay();
   setWhiteboardVisible(false, false);
@@ -2721,9 +2893,13 @@ function sendWhiteboardOp(op) {
 }
 
 function setWhiteboardVisible(visible, broadcast = false) {
+  if (!visible && broadcast && !canCloseWhiteboard()) {
+    showToast("Solo el Host y los moderadores pueden cerrar la pizarra", true);
+    return;
+  }
+  if (!visible) wbLastFeaturedState = null;
   els.whiteboardCard.style.display = visible ? "flex" : "none";
   els.btnWhiteboard.classList.toggle("is-sharing", visible);
-  els.btnWhiteboardLabel.textContent = visible ? "Cerrar pizarra" : "Pizarra";
   if (!visible && pinnedCardEl === els.whiteboardCard) pinnedCardEl = null;
   if (!visible && els.wbTextInput) els.wbTextInput.style.display = "none";
   refreshStageLayout();
@@ -3003,11 +3179,23 @@ document.getElementById("btnWbFs").onclick = (e) => {
   else els.whiteboardCard.requestFullscreen?.().catch(() => { });
 };
 document.getElementById("btnWbClose").onclick = (e) => {
-  e.stopPropagation(); setWhiteboardVisible(false, canEditWhiteboard());
+  e.stopPropagation();
+  if (!canCloseWhiteboard()) {
+    showToast("Solo el Host y los moderadores pueden cerrar la pizarra", true);
+    return;
+  }
+  setWhiteboardVisible(false, true);
 };
 els.btnWhiteboard.onclick = () => {
   if (guestAuthMode === "guest") return;
-  setWhiteboardVisible(els.whiteboardCard.style.display === "none", canEditWhiteboard());
+  const open = els.whiteboardCard.style.display === "none";
+  if (open) {
+    setWhiteboardVisible(true, canEditWhiteboard());
+  } else if (!canCloseWhiteboard()) {
+    showToast("Solo el Host y los moderadores pueden cerrar la pizarra", true);
+  } else {
+    setWhiteboardVisible(false, true);
+  }
 };
 
 // --- Meeting Duration Timer & Composite Meeting Recorder ---
@@ -3338,6 +3526,7 @@ function syncSettingsModalInputs() {
   if (els.cfgRecCursors) els.cfgRecCursors.checked = appSettings.recIncludeCursors !== false;
   if (els.cfgNotifyToasts) els.cfgNotifyToasts.checked = appSettings.notifyToasts !== false;
   if (els.cfgNotifySound) els.cfgNotifySound.checked = Boolean(appSettings.notifySound);
+  if (els.cfgReactionSounds) els.cfgReactionSounds.checked = appSettings.reactionSounds !== false;
   if (els.cfgScreenFit) els.cfgScreenFit.value = appSettings.screenFitDefault || "contain";
   if (els.cfgLocalPreviewCompact) els.cfgLocalPreviewCompact.checked = appSettings.localPreviewCompact !== false;
   if (els.cfgEnableShortcuts) els.cfgEnableShortcuts.checked = appSettings.enableShortcuts !== false;
@@ -3440,7 +3629,7 @@ if (els.cfgMirror) els.cfgMirror.onchange = () => { appSettings.mirrorLocalCam =
 [
   [els.cfgJoinMicAuto, "joinMicAuto"], [els.cfgJoinCamAuto, "joinCamAuto"],
   [els.cfgRecWatermark, "recIncludeWatermark"], [els.cfgRecCursors, "recIncludeCursors"],
-  [els.cfgNotifyToasts, "notifyToasts"], [els.cfgNotifySound, "notifySound"],
+  [els.cfgNotifyToasts, "notifyToasts"], [els.cfgNotifySound, "notifySound"], [els.cfgReactionSounds, "reactionSounds"],
   [els.cfgLocalPreviewCompact, "localPreviewCompact"], [els.cfgEnableShortcuts, "enableShortcuts"],
   [els.cfgPushToTalk, "pushToTalk"],
 ].forEach(([el, k]) => { if (el) el.onchange = () => { appSettings[k] = el.checked; saveAppSettings(); }; });
@@ -3747,9 +3936,11 @@ cfgVbgFileInput?.addEventListener("change", () => {
 function handleIncomingReaction(cm) {
   if (!cm?.emoji) return;
   const card = (cm.from && cm.from !== selfId) ? (remoteCards.get(cm.from)?.card || els.stageSection) : els.localCard;
-  if (!card) return;
-  const el = document.createElement("div"); el.className = "floating-reaction"; el.textContent = cm.emoji;
-  card.appendChild(el); setTimeout(() => el.remove(), 2200);
+  if (card) {
+    const el = document.createElement("div"); el.className = "floating-reaction"; el.textContent = cm.emoji;
+    card.appendChild(el); setTimeout(() => el.remove(), 2200);
+  }
+  playReactionSound(cm.emoji);
 }
 // --- Custom Reaction Presets & Profile Persistence ---
 
@@ -4210,25 +4401,82 @@ function renderGuestPolls() {
     els.pollsContainer.appendChild(card);
   }
 }
+function updateGuestPollOptionRowsUI() {
+  if (!els.pollOptionsList) return;
+  const rows = Array.from(els.pollOptionsList.querySelectorAll(".poll-option-row"));
+  rows.forEach((row, idx) => {
+    const inp = row.querySelector(".poll-option-input");
+    if (inp) inp.placeholder = `Opción ${idx + 1}`;
+    const rm = row.querySelector(".poll-opt-remove");
+    if (rm) rm.disabled = rows.length <= 2;
+  });
+  if (els.pollOptionsCount) els.pollOptionsCount.textContent = `${rows.length}/6 opciones`;
+  if (els.btnAddPollOption) els.btnAddPollOption.disabled = rows.length >= 6;
+}
+function addGuestPollOptionRow(initialValue = "", focus = false) {
+  if (!els.pollOptionsList) return null;
+  if (els.pollOptionsList.querySelectorAll(".poll-option-row").length >= 6) return null;
+  const row = document.createElement("div"); row.className = "poll-option-row";
+  const inp = document.createElement("input");
+  inp.type = "text"; inp.maxLength = 80; inp.className = "poll-option-input"; inp.value = initialValue;
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const inputs = Array.from(els.pollOptionsList.querySelectorAll(".poll-option-input"));
+      const idx = inputs.indexOf(inp);
+      if (idx >= 0 && idx + 1 < inputs.length) inputs[idx + 1].focus();
+      else if (inputs.length < 6 && inp.value.trim()) addGuestPollOptionRow("", true);
+      else els.btnLaunchPoll?.click();
+    }
+  });
+  const rm = document.createElement("button");
+  rm.type = "button"; rm.className = "btn subtle-btn poll-opt-remove"; rm.title = "Quitar opción"; rm.textContent = "✕";
+  rm.onclick = () => {
+    if (els.pollOptionsList.querySelectorAll(".poll-option-row").length <= 2) return;
+    row.remove(); updateGuestPollOptionRowsUI();
+  };
+  row.append(inp, rm); els.pollOptionsList.appendChild(row); updateGuestPollOptionRowsUI();
+  if (focus) inp.focus();
+  return inp;
+}
+function resetGuestPollComposer() {
+  if (els.pollQuestionIn) els.pollQuestionIn.value = "";
+  if (els.pollOptionsList) {
+    els.pollOptionsList.innerHTML = "";
+    addGuestPollOptionRow("", false); addGuestPollOptionRow("", false);
+  }
+}
+if (els.btnAddPollOption) els.btnAddPollOption.onclick = () => addGuestPollOptionRow("", true);
 if (els.btnCreatePoll && els.pollComposer) {
   els.btnCreatePoll.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
     if (guestAuthMode === "guest") return;
     if (els.chatDetails) els.chatDetails.open = true;
-    els.pollComposer.classList.toggle("hidden");
-    if (!els.pollComposer.classList.contains("hidden")) els.pollQuestionIn?.focus();
+    const willOpen = els.pollComposer.classList.contains("hidden");
+    els.pollComposer.classList.toggle("hidden", !willOpen);
+    if (willOpen) {
+      if (!els.pollOptionsList?.children.length) resetGuestPollComposer();
+      els.pollQuestionIn?.focus();
+    }
   };
 }
-if (els.btnCancelPoll) els.btnCancelPoll.onclick = () => els.pollComposer?.classList.add("hidden");
+if (els.btnCancelPoll) els.btnCancelPoll.onclick = () => { resetGuestPollComposer(); els.pollComposer?.classList.add("hidden"); };
 if (els.btnLaunchPoll) {
   els.btnLaunchPoll.onclick = () => {
     const q = (els.pollQuestionIn?.value || "").trim();
-    const opts = (els.pollOptionsIn?.value || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 6);
-    if (!q || opts.length < 2) { showToast("Escribe una pregunta y al menos 2 opciones", true); return; }
+    const opts = Array.from(els.pollOptionsList?.querySelectorAll(".poll-option-input") || [])
+      .map((i) => i.value.trim()).filter(Boolean).slice(0, 6);
+    if (!q) { showToast("Escribe la pregunta de la encuesta", true); els.pollQuestionIn?.focus(); return; }
+    if (opts.length < 2) {
+      showToast("Agrega al menos 2 opciones para lanzar la encuesta", true);
+      const emptyOpt = Array.from(els.pollOptionsList?.querySelectorAll(".poll-option-input") || []).find((i) => !i.value.trim());
+      emptyOpt?.focus();
+      return;
+    }
     const poll = { id: randomId(5), question: q, options: opts, votes: {}, createdBy: guestNameValue, creatorId: selfId };
     guestPolls.set(poll.id, poll); renderGuestPolls();
     sendControl({ type: "poll-create", from: selfId, name: guestNameValue, poll });
-    els.pollQuestionIn.value = ""; els.pollOptionsIn.value = ""; els.pollComposer.classList.add("hidden");
+    resetGuestPollComposer(); els.pollComposer.classList.add("hidden");
   };
 }
 
@@ -4243,6 +4491,106 @@ function base64ToUint8(b64) {
   const bin = atob(b64), out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out;
 }
+function detectChatImageMime(mime, fileName) {
+  const m = String(mime || "").trim().toLowerCase();
+  if (m.startsWith("image/")) return m;
+  const name = String(fileName || "").trim().toLowerCase();
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".gif")) return "image/gif";
+  if (name.endsWith(".bmp")) return "image/bmp";
+  if (name.endsWith(".avif")) return "image/avif";
+  if (name.endsWith(".svg")) return "image/svg+xml";
+  return "";
+}
+
+let chatLightboxEls = null;
+function openChatImagePreview(url, fileName, sizeBytes) {
+  if (!chatLightboxEls) {
+    const wrap = document.createElement("div");
+    wrap.className = "chat-lightbox hidden";
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.innerHTML = `
+      <div class="chat-lightbox-dialog">
+        <div class="chat-lightbox-head">
+          <span class="chat-lightbox-title"></span>
+          <button type="button" class="btn subtle-btn chat-lightbox-close" title="Cerrar">✕</button>
+        </div>
+        <img class="chat-lightbox-img" alt="" />
+        <div class="chat-lightbox-actions">
+          <a class="btn primary chat-file-btn chat-lightbox-download" download>📥 Descargar imagen</a>
+          <button type="button" class="btn subtle-btn chat-lightbox-close-btn">Cerrar</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.classList.add("hidden");
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector(".chat-lightbox-close")?.addEventListener("click", close);
+    wrap.querySelector(".chat-lightbox-close-btn")?.addEventListener("click", close);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !wrap.classList.contains("hidden")) close(); });
+    chatLightboxEls = {
+      wrap,
+      title: wrap.querySelector(".chat-lightbox-title"),
+      img: wrap.querySelector(".chat-lightbox-img"),
+      dl: wrap.querySelector(".chat-lightbox-download"),
+    };
+  }
+  const label = `${fileName || "imagen"} (${formatBytesReadable(sizeBytes || 0)})`;
+  chatLightboxEls.title.textContent = `🖼️ ${label}`;
+  chatLightboxEls.img.src = url;
+  chatLightboxEls.img.alt = fileName || "Vista previa de imagen";
+  chatLightboxEls.dl.href = url;
+  chatLightboxEls.dl.download = fileName || "imagen.png";
+  chatLightboxEls.wrap.classList.remove("hidden");
+}
+
+function renderCompletedChatFileCard(card, f, url) {
+  card.innerHTML = "";
+  const imgMime = detectChatImageMime(f.mime, f.fileName);
+  const safeName = f.fileName || (imgMime ? "imagen" : "archivo");
+  if (imgMime) {
+    card.classList.add("is-image");
+    const previewWrap = document.createElement("div");
+    previewWrap.className = "chat-image-preview-wrap";
+    previewWrap.title = "Clic para ampliar vista previa";
+    const img = document.createElement("img");
+    img.className = "chat-image-thumb";
+    img.src = url;
+    img.alt = safeName;
+    img.loading = "lazy";
+    previewWrap.appendChild(img);
+    previewWrap.onclick = () => openChatImagePreview(url, safeName, f.size);
+
+    const footer = document.createElement("div");
+    footer.className = "chat-file-footer";
+    const metaName = document.createElement("div");
+    metaName.className = "chat-file-meta-name";
+    metaName.textContent = `🖼️ ${safeName} (${formatBytesReadable(f.size)})`;
+
+    const actions = document.createElement("div");
+    actions.className = "chat-file-actions";
+    const viewBtn = document.createElement("button");
+    viewBtn.type = "button";
+    viewBtn.className = "btn subtle-btn chat-file-btn";
+    viewBtn.textContent = "🔍 Ver";
+    viewBtn.onclick = () => openChatImagePreview(url, safeName, f.size);
+
+    const link = document.createElement("a");
+    link.className = "btn primary chat-file-btn";
+    link.href = url;
+    link.download = safeName;
+    link.textContent = "📥 Descargar";
+    actions.append(viewBtn, link);
+    footer.append(metaName, actions);
+    card.append(previewWrap, footer);
+    return;
+  }
+  const link = document.createElement("a"); link.className = "chat-file-link"; link.href = url; link.download = safeName;
+  link.textContent = `📥 ${safeName} (${formatBytesReadable(f.size)})`; card.appendChild(link);
+}
+
 function handleIncomingFileChunk(cm) {
   const f = cm?.file; if (!f || !f.fileId) return;
   let tr = incomingFileTransfers.get(f.fileId);
@@ -4264,10 +4612,10 @@ function handleIncomingFileChunk(cm) {
   }
   if (tr.received >= f.total && !tr.done) {
     tr.done = true;
-    const url = URL.createObjectURL(new Blob(tr.parts, { type: f.mime || "application/octet-stream" }));
-    tr.parts = null; tr.card.innerHTML = "";
-    const link = document.createElement("a"); link.className = "chat-file-link"; link.href = url; link.download = f.fileName || "archivo";
-    link.textContent = `📥 ${f.fileName} (${formatBytesReadable(f.size)})`; tr.card.appendChild(link);
+    const imgMime = detectChatImageMime(f.mime, f.fileName);
+    const url = URL.createObjectURL(new Blob(tr.parts, { type: imgMime || f.mime || "application/octet-stream" }));
+    tr.parts = null;
+    renderCompletedChatFileCard(tr.card, f, url);
     recordMeetingMinute(f.ts || Date.now(), "file", tr.isSelf ? "Tú" : (f.name || f.from), `Compartió archivo: ${f.fileName} (${formatBytesReadable(f.size)})`);
     if (!tr.isSelf && els.chatDetails && !els.chatDetails.open) {
       unreadStageChat += 1;
@@ -4574,6 +4922,56 @@ function syncGuestModerationUI() {
   if (els.cfgMyModKey && guestModKeyValue && document.activeElement !== els.cfgMyModKey) {
     els.cfgMyModKey.value = guestModKeyValue;
   }
+  if (els.modClaimInlineKey && guestModKeyValue && document.activeElement !== els.modClaimInlineKey) {
+    els.modClaimInlineKey.value = guestModKeyValue;
+  }
+  const dcOpen = Boolean(controlDC && controlDC.readyState === "open");
+  if (els.modRoleBadge) {
+    if (isGuestMode || !dcOpen || !emailNorm) {
+      els.modRoleBadge.classList.add("hidden");
+    } else {
+      els.modRoleBadge.classList.remove("hidden");
+      els.modRoleBadge.classList.remove("is-verified", "is-needs-key", "is-participant");
+      if (guestModerators.has(selfId)) {
+        els.modRoleBadge.textContent = "🛡️ Moderador";
+        els.modRoleBadge.classList.add("is-verified");
+      } else if (lastModClaimCode === "secret-expired") {
+        els.modRoleBadge.textContent = "⛔ Clave caducada";
+        els.modRoleBadge.classList.add("is-needs-key");
+      } else if (inList && guestHasModSecret) {
+        els.modRoleBadge.textContent = "🔑 Validar MOD";
+        els.modRoleBadge.classList.add("is-needs-key");
+      } else {
+        els.modRoleBadge.textContent = "👤 Participante";
+        els.modRoleBadge.classList.add("is-participant");
+      }
+    }
+  }
+  if (els.modClaimBanner && els.modClaimBannerText && els.modClaimInlineForm) {
+    const isMod = guestModerators.has(selfId);
+    let showBanner = false;
+    let showForm = false;
+    let isInfoOnly = false;
+    if (!isGuestMode && dcOpen && emailNorm && !isMod && !modBannerDismissed) {
+      if (lastModClaimCode === "secret-expired") {
+        showBanner = true;
+        els.modClaimBannerText.textContent = "⛔ La clave de moderador del Host caducó. Solicita al Host actualizar Izeri.";
+      } else if (inList && guestHasModSecret) {
+        showBanner = true;
+        showForm = true;
+        els.modClaimBannerText.textContent = lastModClaimCode === "invalid-secret"
+          ? `🔐 Clave incorrecta para ${emailNorm}. Ingresa la clave secreta de moderador:`
+          : `🔑 Tu correo (${emailNorm}) está en la Whitelist. Ingresa la clave secreta para activar permisos de moderador:`;
+      } else if (lastModClaimCode === "not-whitelisted") {
+        showBanner = true;
+        isInfoOnly = true;
+        els.modClaimBannerText.textContent = `ℹ️ ${emailNorm} no está incluido en la Whitelist de moderación del Host (modo participante).`;
+      }
+    }
+    els.modClaimBanner.classList.toggle("hidden", !showBanner);
+    els.modClaimBanner.classList.toggle("is-info", isInfoOnly);
+    els.modClaimInlineForm.classList.toggle("hidden", !showForm);
+  }
   if (els.localModTag) {
     els.localModTag.style.display = guestModerators.has(selfId) ? "inline-block" : "none";
   }
@@ -4613,6 +5011,7 @@ function syncGuestModerationUI() {
     }
     if (entry.btnModKick) entry.btnModKick.style.display = (canMod && !isTargetHost) ? "inline-flex" : "none";
   }
+  if (typeof syncWhiteboardLockUI === "function") syncWhiteboardLockUI();
   if (typeof syncGuestModQuickControls === "function") syncGuestModQuickControls();
 }
 function handleIncomingGuestModeration(cm) {
@@ -4659,24 +5058,64 @@ if (els.btnClearSpotlight) {
     sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: "", modAction: "spotlight" });
   };
 }
+async function submitGuestModKey(rawKey) {
+  if (guestAuthMode === "guest") {
+    showToast("⚠️ En modo invitado no puedes usar permisos de moderación.", true);
+    return;
+  }
+  const key = String(rawKey || "").trim();
+  guestModKeyValue = key;
+  if (els.guestModKey) els.guestModKey.value = key;
+  if (els.cfgMyModKey) els.cfgMyModKey.value = key;
+  if (els.modClaimInlineKey) els.modClaimInlineKey.value = key;
+  if (!els.rememberGuestProfile || els.rememberGuestProfile.checked) {
+    if (key) localStorage.setItem("pydoit_guest_mod_key", key);
+    else localStorage.removeItem("pydoit_guest_mod_key");
+  }
+  if (!isValidEmailAddress(guestEmailValue)) {
+    showToast("⚠️ Primero inicia sesión con tu correo electrónico.", true);
+    return;
+  }
+  if (!controlDC || controlDC.readyState !== "open") {
+    showToast("ℹ️ Conéctate a la sala para validar tus credenciales con el Host.", false);
+    return;
+  }
+  await buildAndSendGuestModClaim();
+}
 if (els.btnVerifyModKey) {
-  els.btnVerifyModKey.onclick = async () => {
-    if (guestAuthMode === "guest") {
-      showToast("⚠️ En modo invitado no puedes usar permisos de moderación.", true);
-      return;
+  els.btnVerifyModKey.onclick = () => submitGuestModKey(els.cfgMyModKey?.value || "");
+}
+if (els.btnVerifyInlineModKey) {
+  els.btnVerifyInlineModKey.onclick = () => submitGuestModKey(els.modClaimInlineKey?.value || "");
+}
+if (els.modClaimInlineKey) {
+  els.modClaimInlineKey.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitGuestModKey(els.modClaimInlineKey.value);
     }
-    const key = (els.cfgMyModKey ? els.cfgMyModKey.value : "").trim();
-    guestModKeyValue = key;
-    if (els.guestModKey) els.guestModKey.value = key;
-    if (!isValidEmailAddress(guestEmailValue)) {
-      showToast("⚠️ Primero inicia sesión con tu correo electrónico.", true);
-      return;
+  });
+}
+if (els.btnToggleInlineModKey) {
+  els.btnToggleInlineModKey.onclick = (e) => {
+    togglePasswordVisibility(els.modClaimInlineKey, e.currentTarget);
+  };
+}
+if (els.btnDismissModBanner) {
+  els.btnDismissModBanner.onclick = () => {
+    modBannerDismissed = true;
+    syncGuestModerationUI();
+  };
+}
+if (els.modRoleBadge) {
+  els.modRoleBadge.onclick = () => {
+    modBannerDismissed = false;
+    syncGuestModerationUI();
+    if (els.modClaimBanner && !els.modClaimBanner.classList.contains("hidden") && els.modClaimInlineForm && !els.modClaimInlineForm.classList.contains("hidden")) {
+      els.modClaimInlineKey?.focus();
+    } else if (typeof openSettingsModal === "function") {
+      openSettingsModal("notifications");
     }
-    if (!controlDC || controlDC.readyState !== "open") {
-      showToast("ℹ️ Conéctate a la sala para validar tus credenciales con el Host.", false);
-      return;
-    }
-    await buildAndSendGuestModClaim();
   };
 }
 if (els.btnGuestSwitchToEmail) {
@@ -4774,8 +5213,8 @@ function renderGuestCountdownTicker() {
     els.countdownBannerText.textContent = `⏰ ¡Tiempo cumplido! (00:00)${by}`;
     if (!guestCountdownNotified) {
       guestCountdownNotified = true;
-      playNotificationDing();
-      showToast("⏰ ¡La cuenta regresiva llegó a 00:00!", true);
+      playCountdownBell();
+      showToast("🔔 ¡Tiempo cumplido! El cronómetro llegó a 00:00", true);
     }
   } else {
     els.countdownBannerText.textContent = `⏳ ${formatElapsedClock(remSec)}${by}`;
@@ -4813,16 +5252,33 @@ if (els.btnRoomLockToggle) {
     showToast(guestRoomLocked ? "🔐 Sala bloqueada" : "🔓 Sala abierta", true);
   };
 }
+function stepGuestCountdownMinutes(delta) {
+  if (!els.countdownMinutesInput) return;
+  let mins = parseInt(els.countdownMinutesInput.value || "5", 10);
+  if (!Number.isFinite(mins)) mins = 5;
+  mins = Math.max(1, Math.min(999, mins + delta));
+  els.countdownMinutesInput.value = String(mins);
+}
+document.getElementById("btnCountdownMinus")?.addEventListener("click", () => stepGuestCountdownMinutes(-1));
+document.getElementById("btnCountdownPlus")?.addEventListener("click", () => stepGuestCountdownMinutes(1));
 if (els.btnStartCountdown) {
   els.btnStartCountdown.onclick = () => {
     if (!canGuestModerate()) return;
-    const mins = parseInt(els.countdownMinutesSelect?.value || "5", 10) || 5;
+    let mins = parseInt(els.countdownMinutesInput?.value || "5", 10);
+    if (!Number.isFinite(mins) || mins < 1) mins = 1;
+    if (mins > 999) mins = 999;
+    if (els.countdownMinutesInput) els.countdownMinutesInput.value = String(mins);
     guestCountdownEndsAtMs = Date.now() + mins * 60 * 1000;
     guestCountdownBy = guestNameValue;
     guestCountdownNotified = false;
     renderGuestCountdownTicker();
     sendControl({ type: "countdown", from: selfId, name: guestNameValue, countdownEndsAt: guestCountdownEndsAtMs });
   };
+}
+if (els.countdownMinutesInput) {
+  els.countdownMinutesInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); els.btnStartCountdown?.click(); }
+  });
 }
 if (els.btnStopCountdown) {
   els.btnStopCountdown.onclick = () => {
