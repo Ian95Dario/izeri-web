@@ -1,9 +1,9 @@
-const CACHE_NAME = "izeri-v21";
+const CACHE_NAME = "izeri-v22";
 const ASSETS = [
   "./",
   "./index.html",
   "./guest.css",
-  "./guest.js?v=21",
+  "./guest.js?v=22",
   "./nostr-crypto.js",
   "./logo.png",
   "./icon.png",

@@ -360,6 +360,7 @@ const els = {
   btnSendChat: document.getElementById("btnSendChat"),
   joinOverlay: document.getElementById("joinOverlay"),
   guestStepChoice: document.getElementById("guestStepChoice"),
+  guestStepLeft: document.getElementById("guestStepLeft"),
   guestStepEmail: document.getElementById("guestStepEmail"),
   guestStepConnect: document.getElementById("guestStepConnect"),
   guestStepGuest: document.getElementById("guestStepGuest"),
@@ -594,9 +595,16 @@ function returnGuestToLogin(reason) {
   }
   if (typeof closeSettingsModal === "function") closeSettingsModal();
   els.layoutModal?.classList.add("hidden");
-  showGuestStep(activeReservedInvite?.role === "guest" ? "guest" : "choice");
+  const reasonEl = document.getElementById("leftMeetingReasonText");
+  if (reasonEl) {
+    reasonEl.textContent = reason || "Puedes volver a ingresar o usar otro enlace de invitación.";
+  }
+  const rejoinBtn = document.getElementById("btnRejoinActiveInvite");
+  if (rejoinBtn) {
+    rejoinBtn.classList.toggle("hidden", !activeReservedInvite?.code);
+  }
+  showGuestStep("left");
   els.joinOverlay?.classList.remove("hidden");
-  if (reason) showToast(reason, true);
 }
 
 function teardownPeerConnection() {
@@ -2030,38 +2038,17 @@ els.chatInput.addEventListener("keydown", (e) => {
 });
 
 els.btnLeave.onclick = () => {
-  returnGuestToLogin("Saliste de la sala");
+  returnGuestToLogin("Saliste de la reunión");
 };
 
-els.btnOpenJoin.onclick = () => {
-  const inCall = Boolean(pc || (controlDC && controlDC.readyState !== "closed") || guestWasConnectedToHost);
-  if (inCall && guestAuthMode === "email" && canGuestModerate()) {
-    clearTimeout(hostDisconnectTimer);
-    hostDisconnectTimer = null;
-    guestWasConnectedToHost = false;
-    guestManualTeardown = true;
-    teardownPeerConnection();
-    guestManualTeardown = false;
-    if (typeof captionsEnabled !== "undefined" && captionsEnabled && typeof stopLiveCaptions === "function") {
-      stopLiveCaptions();
-    }
-    if (typeof closeSettingsModal === "function") closeSettingsModal();
-    els.layoutModal?.classList.add("hidden");
-    if (els.guestVerifiedBadge && guestEmailValue) {
-      els.guestVerifiedBadge.textContent = `📧 ${guestEmailValue}`;
-    }
+if (els.btnOpenJoin) {
+  els.btnOpenJoin.onclick = () => {
     setJoinError("");
     setJoinStatus("");
-    showGuestStep(isValidEmailAddress(guestEmailValue) ? "connect" : "choice");
+    showGuestStep("choice");
     els.joinOverlay.classList.remove("hidden");
-    showToast("Llamada cerrada. Elige o únete a una sala.", true);
-    return;
-  }
-  setJoinError("");
-  setJoinStatus("");
-  showGuestStep(guestAuthMode === "email" && isValidEmailAddress(guestEmailValue) ? "connect" : "choice");
-  els.joinOverlay.classList.remove("hidden");
-};
+  };
+}
 
 document.querySelectorAll(".entry-tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -2093,18 +2080,34 @@ function isValidEmailAddress(email) {
 }
 function showGuestStep(step) {
   if (els.guestStepChoice) els.guestStepChoice.classList.toggle("hidden", step !== "choice");
+  if (els.guestStepLeft) els.guestStepLeft.classList.toggle("hidden", step !== "left");
   if (els.guestStepEmail) els.guestStepEmail.classList.toggle("hidden", step !== "email");
   if (els.guestStepConnect) els.guestStepConnect.classList.toggle("hidden", step !== "connect");
   if (els.guestStepGuest) els.guestStepGuest.classList.toggle("hidden", step !== "guest");
+  const isModInvite = activeReservedInvite?.role === "mod";
+  const isGuestInvite = activeReservedInvite?.role === "guest";
   if (els.guestPrejoinBox) {
-    const showPJ = step === "connect" || step === "guest";
+    const showPJ = step === "connect" || step === "guest" || (step === "email" && isModInvite);
     els.guestPrejoinBox.classList.toggle("hidden", !showPJ);
     if (showPJ) syncLocalMediaUI();
   }
   const backGuestBtn = document.getElementById("btnGuestBackFromGuest");
   if (backGuestBtn) {
-    const fromGuestInvite = activeReservedInvite?.role === "guest";
-    backGuestBtn.style.display = fromGuestInvite ? "none" : "";
+    backGuestBtn.style.display = isGuestInvite ? "none" : "";
+  }
+  const backEmailBtn = document.getElementById("btnGuestBackFromEmail");
+  if (backEmailBtn) {
+    backEmailBtn.style.display = isModInvite ? "none" : "";
+  }
+  const modKeyRow = document.getElementById("guestModKeyRow");
+  if (modKeyRow) {
+    modKeyRow.classList.toggle("hidden", isModInvite && Boolean(reservedModTokenValue));
+  }
+  const verifyEmailBtn = document.getElementById("btnGuestVerifyEmail");
+  if (verifyEmailBtn) {
+    verifyEmailBtn.textContent = (isModInvite && activeReservedInvite?.code)
+      ? "🛡️ Entrar como moderador"
+      : "Continuar →";
   }
   if (typeof renderGuestSavedRoomsUI === "function") {
     renderGuestSavedRoomsUI();
@@ -2147,7 +2150,7 @@ document.getElementById("btnToggleGuestOnlyPass")?.addEventListener("click", (e)
   togglePasswordVisibility(els.guestOnlyPass, e.currentTarget);
 });
 
-function verifyAndAdvanceEmailGuest() {
+async function verifyAndAdvanceEmailGuest() {
   setGuestAuthMode("email");
   const { email, name } = readGuestProfile();
   if (!isValidEmailAddress(email)) {
@@ -2165,6 +2168,24 @@ function verifyAndAdvanceEmailGuest() {
   }
   if (typeof syncGuestReactionProfileIfNeeded === "function") {
     syncGuestReactionProfileIfNeeded();
+  }
+  if (activeReservedInvite?.role === "mod" && activeReservedInvite?.code) {
+    const code = activeReservedInvite.code.trim();
+    roomPassword = (els.shortPassIn?.value || activeReservedInvite.pass || "").trim();
+    reservedModTokenValue = activeReservedInvite.modToken || reservedModTokenValue || "";
+    const btn = document.getElementById("btnGuestVerifyEmail");
+    if (btn) btn.disabled = true;
+    setJoinError("");
+    setJoinStatus("Conectando como moderador a la reunión reservada...");
+    try {
+      await joinViaShortCodeWithAutoWait(code, roomPassword, true);
+    } catch (err) {
+      setJoinStatus("");
+      if (err?.message !== "__reserved_wait_cancelled__") setJoinError(err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    return;
   }
   showGuestStep("connect");
   els.shortCodeIn?.focus();
@@ -5431,10 +5452,10 @@ async function joinViaShortCodeWithAutoWait(code, password, allowAutoWait = fals
   }
 }
 
-function applyReservedInviteFromURL() {
+function applyReservedInviteFromURL(rawHref = window.location.href) {
   try {
-    const parsed = parseGuestReservedOrCodeInput(window.location.href);
-    if (!parsed.code) return;
+    const parsed = parseGuestReservedOrCodeInput(rawHref);
+    if (!parsed.code) return false;
     activeReservedInvite = parsed;
     if (els.shortCodeIn) els.shortCodeIn.value = parsed.code;
     if (els.guestOnlyCode) els.guestOnlyCode.value = parsed.code;
@@ -5457,21 +5478,71 @@ function applyReservedInviteFromURL() {
       showGuestStep("email");
       if (els.guestEmail && !els.guestEmail.value) els.guestEmail.focus();
       else els.guestName?.focus();
-    } else if (parsed.role === "guest") {
-      reservedModTokenValue = "";
-      const gBanner = document.getElementById("guestReservedBanner");
-      if (gBanner) {
-        gBanner.textContent = `📅 Reunión reservada: ${parsed.room || parsed.code}${whenTxt}. Escribe tu nombre para entrar.`;
-        gBanner.classList.remove("hidden");
-      }
-      setGuestAuthMode("guest");
-      showGuestStep("guest");
-      els.guestOnlyName?.focus();
-    } else {
-      showToast(`🔗 Código de sala precargado: ${parsed.code}`, true);
+      return true;
     }
-  } catch (_) { }
+    reservedModTokenValue = "";
+    activeReservedInvite = { ...parsed, role: "guest" };
+    const gBanner = document.getElementById("guestReservedBanner");
+    if (gBanner) {
+      gBanner.textContent = parsed.room
+        ? `📅 Reunión reservada: ${parsed.room}${whenTxt}. Escribe tu nombre para entrar.`
+        : `🔗 Código de sala: ${parsed.code}. Escribe tu nombre para entrar.`;
+      gBanner.classList.remove("hidden");
+    }
+    setGuestAuthMode("guest");
+    showGuestStep("guest");
+    els.guestOnlyName?.focus();
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
+
+document.getElementById("btnLandingContinue")?.addEventListener("click", () => {
+  const inp = document.getElementById("landingLinkInput");
+  const raw = (inp?.value || "").trim();
+  if (!raw) {
+    setJoinError("Pega primero el enlace de invitación o código de la reunión.");
+    inp?.focus();
+    return;
+  }
+  const applied = applyReservedInviteFromURL(raw);
+  if (!applied) {
+    setJoinError("Enlace o código no reconocido. Verifica la invitación que recibiste.");
+    inp?.focus();
+  }
+});
+document.getElementById("landingLinkInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    document.getElementById("btnLandingContinue")?.click();
+  }
+});
+document.getElementById("btnRejoinActiveInvite")?.addEventListener("click", () => {
+  if (!activeReservedInvite?.code) {
+    showGuestStep("choice");
+    return;
+  }
+  if (activeReservedInvite.role === "mod") {
+    setGuestAuthMode("email");
+    showGuestStep("email");
+  } else {
+    setGuestAuthMode("guest");
+    showGuestStep("guest");
+  }
+});
+document.getElementById("btnGoToLandingHome")?.addEventListener("click", () => {
+  activeReservedInvite = null;
+  reservedModTokenValue = "";
+  document.getElementById("emailReservedBanner")?.classList.add("hidden");
+  document.getElementById("guestReservedBanner")?.classList.add("hidden");
+  const landingIn = document.getElementById("landingLinkInput");
+  if (landingIn) landingIn.value = "";
+  if (window.location.hash) {
+    try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch (_) { window.location.hash = ""; }
+  }
+  showGuestStep("choice");
+});
 
 // PWA Service Worker + Botón Instalar App
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {

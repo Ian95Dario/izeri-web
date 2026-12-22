@@ -29,8 +29,6 @@
       <span id="roomBadge" class="pill">Sala: -</span>
       <button id="modRoleBadge" class="pill mod-role-pill hidden" type="button"
         title="Estado de tu correo en la Whitelist del Host">📧 Sesión</button>
-      <button id="btnOpenJoin" class="btn subtle-pill-btn" type="button"
-        title="Cerrar la llamada actual y volver para unirse a una sala">Volver a salas</button>
       <button id="btnLeave" class="btn danger-btn" type="button" disabled>Salir</button>
     </div>
   </header>
@@ -459,47 +457,85 @@
   <div id="joinOverlay" class="entry-overlay auth-screen">
     <div class="entry-card">
 
-      <!-- VENTANA 1: Solo las 2 opciones iniciales -->
+      <!-- VENTANA 1: Portada corporativa Izeri (acceso mediante enlace de reunión) -->
       <div id="guestStepChoice">
         <div class="entry-header">
           <img class="brand-logo" src="./logo.png" alt="Izeri" />
           <div>
-            <h2>Unirse a Izeri</h2>
-            <p class="hint" style="margin:2px 0 0 0">Selecciona cómo deseas ingresar a la reunión</p>
+            <h2>Izeri</h2>
+            <p class="hint" style="margin:2px 0 0 0">Conversaciones sin barreras · Acceso por invitación</p>
           </div>
         </div>
 
-        <div class="auth-choice-list">
-          <button id="btnGuestModeEmail" class="auth-choice-btn" type="button">
-            <span class="auth-choice-icon">📧</span>
-            <span class="auth-choice-body">
-              <span class="auth-choice-title">Correo electrónico</span>
-            </span>
-            <span class="auth-choice-arrow">→</span>
-          </button>
+        <p class="landing-lead">Para entrar a una videollamada, abre el enlace de <strong>Invitado</strong> o
+          <strong>Moderador</strong> que te compartió el anfitrión, o pégalo aquí abajo.
+        </p>
 
-          <button id="btnGuestModeGuest" class="auth-choice-btn" type="button">
-            <span class="auth-choice-icon">👤</span>
-            <span class="auth-choice-body">
-              <span class="auth-choice-title">Invitado</span>
-            </span>
-            <span class="auth-choice-arrow">→</span>
-          </button>
+        <div class="landing-link-box">
+          <label for="landingLinkInput">Enlace o código de reunión</label>
+          <div class="row-input-btn">
+            <input id="landingLinkInput" type="text" autocomplete="off"
+              placeholder="https://meeting.pydo-it.com/#invite=... o código corto" />
+            <button id="btnLandingContinue" class="btn primary" type="button">Continuar →</button>
+          </div>
         </div>
+
+        <div class="landing-features-grid">
+          <div class="landing-feature-item">
+            <span class="lf-icon">🔒</span>
+            <div>
+              <strong>Sin cuentas ni servidores</strong>
+              <p>Conexión P2P directa y cifrada desde tu navegador.</p>
+            </div>
+          </div>
+          <div class="landing-feature-item">
+            <span class="lf-icon">🖥️</span>
+            <div>
+              <strong>Pantalla y pizarra en vivo</strong>
+              <p>Comparte pantalla, pizarra colaborativa, chat y archivos.</p>
+            </div>
+          </div>
+          <div class="landing-feature-item">
+            <span class="lf-icon">🔗</span>
+            <div>
+              <strong>Acceso directo en 1 clic</strong>
+              <p>Solo abre el enlace reservado cuando comience tu reunión.</p>
+            </div>
+          </div>
+        </div>
+
         <div id="pwaInstallRow" class="entry-footer hidden">
           <button id="btnInstallPWA" class="btn subtle" type="button">📲 Instalar Izeri como App</button>
         </div>
       </div>
 
-      <!-- VENTANA 2A: Correo electrónico -->
+      <!-- VENTANA POST-LLAMADA: Has salido de la reunión -->
+      <div id="guestStepLeft" class="hidden">
+        <div class="entry-header" style="margin-bottom:14px">
+          <img class="brand-logo" src="./logo.png" alt="Izeri" />
+          <div>
+            <h2>Has salido de la reunión</h2>
+            <p id="leftMeetingReasonText" class="hint" style="margin:2px 0 0 0">Puedes volver a ingresar o usar otro enlace.
+            </p>
+          </div>
+        </div>
+        <div class="stack">
+          <button id="btnRejoinActiveInvite" class="btn primary full-width hidden" type="button">🔄 Reingresar a esta
+            reunión</button>
+          <button id="btnGoToLandingHome" class="btn full-width" type="button">🏠 Ir a la portada / otro enlace</button>
+        </div>
+      </div>
+
+      <!-- VENTANA 2A: Correo electrónico (para enlace de moderador) -->
       <div id="guestStepEmail" class="hidden">
         <div class="step-topbar">
           <button id="btnGuestBackFromEmail" class="btn subtle" type="button">← Volver</button>
-          <span class="hint" style="margin:0">Acceso por correo</span>
+          <span class="hint" style="margin:0">Acceso de Moderador</span>
         </div>
-        <h2 class="step-title">Iniciar sesión con correo electrónico</h2>
+        <h2 id="emailStepTitle" class="step-title">Ingresar como moderador</h2>
         <div id="emailReservedBanner" class="reserved-invite-banner hidden"></div>
-        <p class="hint" style="margin:4px 0 12px 0">El Host validará tu correo contra la Whitelist al conectarte.</p>
+        <p id="emailStepHint" class="hint" style="margin:4px 0 12px 0">Ingresa tu correo y nombre para activar los
+          controles de moderación en esta sala.</p>
 
         <div class="stack">
           <label>Tu correo electrónico (obligatorio)
@@ -508,7 +544,7 @@
           <label>Tu nombre en la llamada
             <input id="guestName" type="text" placeholder="Ej. María, Carlos..." />
           </label>
-          <label>Clave de moderador (si tu correo está en la Whitelist)
+          <label id="guestModKeyRow">Clave de moderador (si tu correo está en la Whitelist)
             <div class="row-input-btn">
               <input id="guestModKey" type="password" autocomplete="off"
                 placeholder="Requerida para moderar · vacía si solo participas" />
@@ -517,7 +553,7 @@
           </label>
           <label class="checkbox-row" style="margin-top:2px">
             <input id="rememberGuestProfile" type="checkbox" checked />
-            <span>Recordar mi correo, nombre y clave en este navegador</span>
+            <span>Recordar mi correo y nombre en este navegador</span>
           </label>
           <button id="btnGuestVerifyEmail" class="btn primary full-width" type="button">Continuar →</button>
         </div>
@@ -910,7 +946,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=21"></script>
+  <script src="./guest.js?v=22"></script>
 </body>
 
 </html>
