@@ -193,6 +193,15 @@ const peerStatsMap = new Map();
 const guestAttendance = new Map();
 const seenChatIds = new Set();
 let guestRoomLocked = false;
+const WB_WIDTH = 1280, WB_HEIGHT = 720;
+let wbTool = "pen", wbColor = "#0f172a", wbBgMode = "white";
+let wbPageIdx = 0, wbPageCount = 1, wbPagesOps = [[]], wbRedoStacks = [[]];
+let wbLocked = false, wbDrawing = false, wbStartPt = null, wbLastPt = null, wbPreviewPt = null;
+let wbCurrentOpId = "", wbLastCursorSentAt = 0, wbClearArmedTimer = null, wbPendingTextPt = null;
+let wbToolsCollapsed = false, wbLastFeaturedState = null;
+const wbCursors = new Map();
+const wbImageCache = new Map();
+const WB_CURSOR_PALETTE = ["#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9333ea", "#0891b2"];
 
 const els = {
   statusDot: document.getElementById("statusDot"),
@@ -2314,7 +2323,6 @@ const savedGuestName = localStorage.getItem("pydoit_guest_name") || "";
 els.guestName.value = savedGuestName;
 if (els.guestOnlyName) els.guestOnlyName.value = savedGuestName;
 showGuestStep("choice");
-syncGuestModerationUI();
 function refreshStageLayout() {
   if (!els.stageSection || !els.videoGrid) return;
   els.stageSection.setAttribute("data-layout", currentLayoutMode);
@@ -2666,16 +2674,10 @@ els.btnRaiseHand.onclick = () => {
 };
 
 // --- Collaborative Whiteboard (Layered Vector + Shapes + Pages + Lock + Cursors) ---
-const WB_WIDTH = 1280, WB_HEIGHT = 720;
 const wbBgCtx = els.wbBgCanvas.getContext("2d");
 const wbDrawCtx = els.wbDrawCanvas.getContext("2d");
 const wbCursorCtx = els.wbCursorCanvas.getContext("2d");
 
-let wbTool = "pen", wbColor = "#0f172a", wbBgMode = "white";
-let wbPageIdx = 0, wbPageCount = 1, wbPagesOps = [[]], wbRedoStacks = [[]];
-let wbLocked = false, wbDrawing = false, wbStartPt = null, wbLastPt = null, wbPreviewPt = null;
-let wbCurrentOpId = "", wbLastCursorSentAt = 0, wbClearArmedTimer = null, wbPendingTextPt = null;
-let wbToolsCollapsed = false, wbLastFeaturedState = null;
 function setWhiteboardToolsCollapsed(collapsed) {
   wbToolsCollapsed = Boolean(collapsed);
   if (els.whiteboardCard) els.whiteboardCard.classList.toggle("wb-tools-collapsed", wbToolsCollapsed);
@@ -2687,9 +2689,6 @@ function setWhiteboardToolsCollapsed(collapsed) {
 if (els.btnWbToolsToggle) {
   els.btnWbToolsToggle.onclick = (e) => { e.stopPropagation(); setWhiteboardToolsCollapsed(!wbToolsCollapsed); };
 }
-const wbCursors = new Map();
-const wbImageCache = new Map();
-const WB_CURSOR_PALETTE = ["#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9333ea", "#0891b2"];
 
 function wbPeerColor(id) {
   const s = String(id || "x");
