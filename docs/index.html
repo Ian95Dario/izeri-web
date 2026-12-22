@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=23" />
+  <link rel="stylesheet" href="./guest.css?v=24" />
 </head>
 
 <body>
@@ -605,9 +605,8 @@
           <img class="brand-logo" src="./logo.png" alt="Izeri" />
           <span>Izeri</span>
         </div>
-        <div class="step-topbar">
+        <div class="step-topbar" id="guestStepGuestTopbar">
           <button id="btnGuestBackFromGuest" class="btn subtle" type="button">← Volver</button>
-          <span class="tag guest">Sin Host · Sin moderación</span>
         </div>
         <h2 class="step-title">Entrar como invitado</h2>
         <div id="guestReservedBanner" class="reserved-invite-banner hidden"></div>
@@ -655,6 +654,13 @@
       <div id="joinError" class="entry-error" style="display:none"></div>
       <div id="joinStatus" class="hint" style="margin-top:8px;margin-bottom:0"></div>
     </div>
+
+    <section id="landingSitesSection" class="landing-sites-section" aria-label="Sitios de interés">
+      <div class="landing-sites-title">Sitios de interés</div>
+      <a class="landing-site-link" href="https://pydo-it.com/" title="Visitar Pydo-IT">
+        <img src="./pydoit-logo.png" alt="Pydo-IT Solutions &amp; Consulting" />
+      </a>
+    </section>
   </div>
 
   <!-- Modal Cambiar diseño -->
@@ -930,7 +936,7 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=23"></script>
+  <script src="./guest.js?v=24"></script>
 </body>
 
 </html>

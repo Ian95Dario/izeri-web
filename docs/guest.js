@@ -2095,6 +2095,14 @@ function showGuestStep(step) {
   if (backGuestBtn) {
     backGuestBtn.style.display = isGuestInvite ? "none" : "";
   }
+  const guestTopbar = document.getElementById("guestStepGuestTopbar");
+  if (guestTopbar) {
+    guestTopbar.classList.toggle("hidden", isGuestInvite);
+  }
+  const sitesSection = document.getElementById("landingSitesSection");
+  if (sitesSection) {
+    sitesSection.classList.toggle("hidden", step !== "choice");
+  }
   const backEmailBtn = document.getElementById("btnGuestBackFromEmail");
   if (backEmailBtn) {
     backEmailBtn.style.display = isModInvite ? "none" : "";

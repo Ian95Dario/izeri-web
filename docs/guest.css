@@ -912,6 +912,8 @@ body:has(.entry-overlay:not(.hidden)) {
 .entry-overlay.auth-screen {
   background: radial-gradient(ellipse at top, #10192e 0%, #070b12 72%);
   backdrop-filter: none;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .btn.is-pass-visible {
@@ -3060,6 +3062,53 @@ input:-webkit-autofill:focus {
   font-size: 0.75rem;
   line-height: 1.35;
   color: var(--muted);
+}
+
+.landing-sites-section {
+  width: 100%;
+  max-width: 490px;
+  background: rgba(21, 27, 38, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 18px;
+  text-align: center;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.landing-sites-section.hidden {
+  display: none;
+}
+
+.landing-sites-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+
+.landing-site-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 14px;
+  border-radius: 10px;
+  text-decoration: none;
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.landing-site-link:hover {
+  transform: scale(1.04);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.landing-site-link img {
+  height: 74px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .step-title {
