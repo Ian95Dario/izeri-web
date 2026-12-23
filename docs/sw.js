@@ -1,10 +1,10 @@
-const CACHE_NAME = "izeri-v48";
+const CACHE_NAME = "izeri-v49";
 const ASSETS = [
   "./",
   "./index.html",
-  "./guest.css?v=48",
-  "./bpmn.js?v=48",
-  "./guest.js?v=48",
+  "./guest.css?v=49",
+  "./bpmn.js?v=49",
+  "./guest.js?v=49",
   "./nostr-crypto.js",
   "./logo.png",
   "./pydoit-logo.png",
@@ -35,7 +35,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-store" })
       .then((resp) => {
         if (resp && resp.status === 200) {
           const clone = resp.clone();

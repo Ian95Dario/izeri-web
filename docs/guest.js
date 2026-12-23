@@ -224,6 +224,7 @@ let guestControlledMic = false;
 const guestAllowedSpeakers = new Set();
 let guestRouletteState = { active: false };
 let guestBreakoutState = { active: false, mainCode: "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+let guestMainRoomId = "";
 let focusModeEnabled = false;
 const guestRouletteSpokenIds = new Set();
 const wbCursors = new Map();
@@ -735,7 +736,9 @@ function teardownPeerConnection() {
   els.statusDot.classList.remove("connected");
   els.connBadge.textContent = "Sin conectar";
   els.connBadge.className = "pill";
+  guestMainRoomId = "";
   els.roomBadge.textContent = "Sala: -";
+  els.roomBadge.title = "";
   els.btnLeave.disabled = true;
   pinnedCardEl = null;
   if (typeof refreshStageLayout === "function") refreshStageLayout();
@@ -1413,7 +1416,8 @@ async function joinViaShortCode(code, password) {
         }
         hostPeerId = ansPayload.peerId;
         if (ansPayload.name) peerNames.set(ansPayload.peerId, ansPayload.name);
-        if (ansPayload.roomId) els.roomBadge.textContent = `Sala: ${ansPayload.roomId}`;
+        if (ansPayload.roomId) guestMainRoomId = ansPayload.roomId;
+        if (typeof syncGuestRoomBadge === "function") syncGuestRoomBadge();
         if (Array.isArray(ansPayload.ice) && ansPayload.ice.length > 0 && pc?.setConfiguration) {
           try {
             pc.setConfiguration(buildGuestIceConfig(ansPayload.ice));
@@ -1497,7 +1501,8 @@ async function generateManualAnswer(offerToken, password) {
   setupPeerConnection(Array.isArray(offerPayload.ice) ? offerPayload.ice : []);
   hostPeerId = offerPayload.peerId;
   if (offerPayload.name) peerNames.set(offerPayload.peerId, offerPayload.name);
-  if (offerPayload.roomId) els.roomBadge.textContent = `Sala: ${offerPayload.roomId}`;
+  if (offerPayload.roomId) guestMainRoomId = offerPayload.roomId;
+  if (typeof syncGuestRoomBadge === "function") syncGuestRoomBadge();
 
   await pc.setRemoteDescription({ type: "offer", sdp: offerPayload.sdp });
   if (hostPeerId && hostPeerId !== selfId && !remoteCards.has(hostPeerId)) {
@@ -1609,6 +1614,9 @@ function createRemoteCard(peerId) {
   const displayName = getRemoteDisplayName(peerId);
   const card = document.createElement("div");
   card.className = "video-card";
+  if (typeof isPeerHiddenByGuestBreakout === "function" && isPeerHiddenByGuestBreakout(peerId)) {
+    card.style.display = "none";
+  }
 
   const video = document.createElement("video");
   video.autoplay = true;
@@ -1976,6 +1984,15 @@ function getGuestBreakoutRoom() {
   return guestBreakoutState?.active ? (guestBreakoutState.members?.[selfId] || "") : "";
 }
 
+function syncGuestRoomBadge() {
+  if (!els.roomBadge) return;
+  const myRoom = getGuestBreakoutRoom();
+  const activeRoomObj = myRoom ? (guestBreakoutState?.rooms || []).find((r) => r.code === myRoom) : null;
+  const mainLabel = guestMainRoomId || "-";
+  els.roomBadge.textContent = activeRoomObj ? `Sub-sala: ${activeRoomObj.name}` : `Sala: ${mainLabel}`;
+  els.roomBadge.title = activeRoomObj ? `Sala principal: ${mainLabel}` : "";
+}
+
 function isPeerHiddenByGuestBreakout(peerId) {
   if (!guestBreakoutState?.active) return false;
   const myRoom = getGuestBreakoutRoom();
@@ -1993,6 +2010,7 @@ function syncGuestChatRoomFilter(curRoom = getGuestBreakoutRoom()) {
 
 function syncGuestBreakoutVisibility() {
   const curRoom = getGuestBreakoutRoom();
+  syncGuestRoomBadge();
   for (const [peerId, entry] of remoteCards.entries()) {
     const hide = isPeerHiddenByGuestBreakout(peerId);
     entry.card.style.display = hide ? "none" : "";
@@ -6935,7 +6953,7 @@ document.getElementById("btnGoToLandingHome")?.addEventListener("click", () => {
 
 // PWA Service Worker + Botón Instalar App
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
-  navigator.serviceWorker.register("./sw.js").catch(() => { });
+  navigator.serviceWorker.register("./sw.js").then((reg) => { try { reg.update(); } catch (_) { } }).catch(() => { });
 }
 let deferredPWAPrompt = null;
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -8294,7 +8312,9 @@ function syncGuestBreakoutBannerUI(br) {
   }
   const activeRoomObj = myRoom ? br.rooms.find((r) => r.code === myRoom) : null;
   const title = document.createElement("span");
-  title.innerHTML = `🚪 <strong>${activeRoomObj ? `En sub-sala: ${escapeHtml(activeRoomObj.name)}` : "Sub-salas activas"}</strong>`;
+  title.innerHTML = activeRoomObj
+    ? `🚪 <strong>En sub-sala: ${escapeHtml(activeRoomObj.name)}</strong>`
+    : `📍 <strong>Sala principal</strong> · Sub-salas activas`;
   if (br.endsAt > 0) {
     const tBadge = document.createElement("span");
     tBadge.id = "breakoutTimerBadge";
