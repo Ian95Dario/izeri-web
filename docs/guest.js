@@ -225,6 +225,7 @@ const guestAllowedSpeakers = new Set();
 let guestRouletteState = { active: false };
 let guestBreakoutState = { active: false, mainCode: "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
 let guestMainRoomId = "";
+let guestBreakoutTickId = null;
 let focusModeEnabled = false;
 const guestRouletteSpokenIds = new Set();
 const wbCursors = new Map();
@@ -8249,7 +8250,6 @@ function generateGuestShortCode() {
   return out;
 }
 
-let guestBreakoutTickId = null;
 function formatGuestBreakoutRemaining(endsAtMs) {
   const sec = Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
   const m = Math.floor(sec / 60);
