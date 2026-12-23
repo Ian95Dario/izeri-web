@@ -25,6 +25,8 @@ body {
 }
 
 .topbar {
+  position: relative;
+  z-index: 60;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1451,6 +1453,11 @@ details.collapsible-card:not([open])>.card-summary::after {
 
 .card-body {
   margin-top: 10px;
+}
+
+.dock-card {
+  position: relative;
+  z-index: 30;
 }
 
 .dock-card .control-dock {

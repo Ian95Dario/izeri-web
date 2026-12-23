@@ -696,12 +696,6 @@ function teardownPeerConnection() {
   roomCaptionsActive = false;
   lastRemoteCaptionSpeaker = null;
   if (!captionsEnabled && typeof stopGuestSpeechRecognizerEngine === "function") stopGuestSpeechRecognizerEngine();
-  if (typeof syncSharedNotesUI === "function") syncSharedNotesUI("", "");
-  if (typeof syncGuestPulseBannerUI === "function") syncGuestPulseBannerUI(guestPulseState);
-  if (typeof syncGuestActionItemsUI === "function") syncGuestActionItemsUI(guestActionItems);
-  if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
-  if (typeof syncGuestRouletteBannerUI === "function") syncGuestRouletteBannerUI(guestRouletteState);
-  if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
   try { micMonitorTrack?.stop(); } catch (_) { }
   micMonitorTrack = null;
   raisedHandPeers.clear();
@@ -808,7 +802,7 @@ function setupPeerConnection(extraTurnList = []) {
   };
 
   pc.ontrack = (e) => {
-    if (e.transceiver && (e.transceiver.direction === "sendonly" || e.transceiver.currentDirection === "inactive")) return;
+    if (e.transceiver && (e.transceiver.direction === "sendonly" || e.transceiver.direction === "inactive")) return;
     const stream = e.streams[0];
     if (!stream || !stream.id || stream.id === selfId || /^\{[0-9a-f-]+\}$/i.test(stream.id)) return;
     if (stream.id.endsWith("-screen")) {
@@ -885,6 +879,9 @@ function wireControlChannel(dc) {
     if (typeof buildAndSendGuestModClaim === "function") buildAndSendGuestModClaim();
     if (typeof syncRecordingAndTimerUI === "function") syncRecordingAndTimerUI();
     if (typeof applyAutoJoinMedia === "function") applyAutoJoinMedia();
+    if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
+      renegotiateWithHost().catch(() => { });
+    }
   };
 
   dc.onmessage = async (ev) => {
@@ -1216,6 +1213,7 @@ async function handleControlSDP(cm) {
       if (ignoreOffer) return;
 
       if (offerCollision) {
+        if (pc.signalingState === "have-local-offer") pendingRenegotiate = true;
         await Promise.all([
           pc.setLocalDescription({ type: "rollback" }),
           pc.setRemoteDescription({ type: "offer", sdp: cm.sdp }),
@@ -1253,6 +1251,7 @@ async function handleControlSDP(cm) {
 
 async function renegotiateWithHost() {
   if (!pc || !controlDC || controlDC.readyState !== "open") {
+    if (pc) pendingRenegotiate = true;
     return;
   }
   if (makingOffer || pc.signalingState !== "stable") {
@@ -1732,18 +1731,33 @@ function attachRemoteTrack(peerId, track) {
     entry.audioStream = new MediaStream([track]);
     entry.audio.srcObject = entry.audioStream;
     entry.applyVol();
-    entry.audio.play().catch(() => {
-      els.btnUnlockAudio.style.display = "inline-flex";
-    });
-    attachRemoteAudioSpeakerDetector(entry);
+    const tryPlayAudio = () => {
+      entry.audio.play().then(() => {
+        unlockAllAudio();
+      }).catch(() => {
+        els.btnUnlockAudio.style.display = "inline-flex";
+        showToast("🔇 Tu navegador bloqueó el audio entrante — haz clic en 'Activar sonido' o toca la pantalla", true);
+      });
+    };
+    tryPlayAudio();
+    track.onunmute = () => {
+      entry.audio.srcObject = entry.audioStream;
+      entry.applyVol();
+      tryPlayAudio();
+    };
+    attachRemoteAudioSpeakerDetector(entry, track);
   }
 }
 
-function attachRemoteAudioSpeakerDetector(entry) {
-  if (!entry?.audioStream || entry._spkDet) return;
+let sharedRemoteAudioAnalyserCtx = null;
+function attachRemoteAudioSpeakerDetector(entry, track) {
+  if (!entry || !track || entry._spkDet) return;
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = ctx.createMediaStreamSource(entry.audioStream);
+    if (!sharedRemoteAudioAnalyserCtx || sharedRemoteAudioAnalyserCtx.state === "closed") {
+      sharedRemoteAudioAnalyserCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    const ctx = sharedRemoteAudioAnalyserCtx;
+    const src = ctx.createMediaStreamSource(new MediaStream([track]));
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     src.connect(analyser);
@@ -1751,9 +1765,10 @@ function attachRemoteAudioSpeakerDetector(entry) {
     entry._spkDet = setInterval(() => {
       if (!entry.card.isConnected) {
         clearInterval(entry._spkDet);
-        ctx.close().catch(() => { });
+        try { src.disconnect(); } catch (_) { }
         return;
       }
+      if (ctx.state === "suspended") return;
       analyser.getByteTimeDomainData(data);
       let peak = 0;
       for (let i = 0; i < data.length; i++) {
@@ -1784,6 +1799,7 @@ function attachRemoteScreen(ownerId, track) {
     canvas.className = "screen-annot-canvas";
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
+    audioEl.playsInline = true;
     viewport.append(video, canvas);
 
     const label = document.createElement("div");
@@ -1845,13 +1861,34 @@ function attachRemoteScreen(ownerId, track) {
     entry.audioStream = new MediaStream([track]);
     entry.audioEl.srcObject = entry.audioStream;
     entry.applyVol();
-    entry.audioEl.play().catch(() => {
-      els.btnUnlockAudio.style.display = "inline-flex";
-    });
+    const tryPlayScreenAudio = () => {
+      entry.audioEl.play().then(() => {
+        unlockAllAudio();
+      }).catch(() => {
+        els.btnUnlockAudio.style.display = "inline-flex";
+        showToast("🔇 Tu navegador bloqueó el audio de la pantalla — haz clic en 'Activar sonido' o toca la pantalla", true);
+      });
+    };
+    tryPlayScreenAudio();
+    track.onunmute = () => {
+      entry.audioEl.srcObject = entry.audioStream;
+      entry.applyVol();
+      tryPlayScreenAudio();
+    };
+    track.onended = () => {
+      entry.audioStream = null;
+      entry.audioEl.srcObject = null;
+    };
     return;
   }
-  entry.video.srcObject = new MediaStream([track]);
+  entry.stream = new MediaStream([track]);
+  entry.video.srcObject = entry.stream;
+  entry.video.onloadedmetadata = () => entry.video.play().catch(() => { });
   entry.video.play().catch(() => { });
+  track.onunmute = () => {
+    entry.video.srcObject = entry.stream;
+    entry.video.play().catch(() => { });
+  };
   track.onended = () => removeRemoteScreen(ownerId);
 }
 
@@ -1867,6 +1904,13 @@ function removeRemoteScreen(ownerId) {
 }
 
 function unlockAllAudio() {
+  try {
+    const sfxCtx = getSharedSfxAudioCtx();
+    if (sfxCtx && sfxCtx.state === "suspended") sfxCtx.resume().catch(() => { });
+    if (sharedRemoteAudioAnalyserCtx && sharedRemoteAudioAnalyserCtx.state === "suspended") {
+      sharedRemoteAudioAnalyserCtx.resume().catch(() => { });
+    }
+  } catch (_) { }
   let blocked = false;
   for (const e of remoteCards.values()) {
     if (e.videoStream) e.video.play().catch(() => { });
@@ -2187,11 +2231,26 @@ els.btnScreen.onclick = async () => {
     return;
   }
   try {
-    const wantAudio = !!els.chkShareAudio?.checked;
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: wantAudio });
+    const wantAudio = els.chkShareAudio ? !!els.chkShareAudio.checked : true;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30 } },
+        audio: wantAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+      });
+    } catch (audioCfgErr) {
+      if (wantAudio && audioCfgErr && (audioCfgErr.name === "OverconstrainedError" || audioCfgErr.name === "TypeError")) {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true });
+      } else {
+        throw audioCfgErr;
+      }
+    }
     const track = stream.getVideoTracks()[0];
     if (!track) return;
     if ("contentHint" in track) track.contentHint = "detail";
+    if (wantAudio && stream.getAudioTracks().length === 0) {
+      showToast("ℹ️ Pantalla compartida sin audio (en el selector elige pestaña o 'Toda la pantalla' con audio del sistema)", true);
+    }
     screenStream = stream;
     els.localScreenVideo.srcObject = stream;
     els.localScreenCard.style.display = "block";
@@ -2206,6 +2265,15 @@ els.btnScreen.onclick = async () => {
     if (pc) {
       sendControl({ type: "screen-track", from: selfId, trackId: track.id, streamId: stream.id });
       const screenTrans = pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
+      if (typeof screenTrans?.setCodecPreferences === "function" && RTCRtpSender.getCapabilities) {
+        const caps = RTCRtpSender.getCapabilities("video")?.codecs || [];
+        const preferred = caps.filter((c) => /vp8/i.test(c.mimeType)).concat(
+          caps.filter((c) => /h264/i.test(c.mimeType) && /42e01f|42001f/i.test(c.sdpFmtpLine || ""))
+        );
+        if (preferred.length > 0) {
+          try { screenTrans.setCodecPreferences(preferred); } catch (_) { }
+        }
+      }
       screenSender = screenTrans.sender;
       const sAudio = stream.getAudioTracks()[0];
       if (sAudio) {
@@ -2232,6 +2300,8 @@ els.masterVolume.oninput = () => {
 
 els.btnUnlockAudio.onclick = unlockAllAudio;
 document.addEventListener("pointerdown", unlockAllAudio);
+document.addEventListener("touchstart", unlockAllAudio, { passive: true });
+document.addEventListener("keydown", unlockAllAudio);
 els.btnSendChat.onclick = sendChat;
 els.chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
@@ -2635,6 +2705,7 @@ function refreshStageLayout() {
     featured = globalSpotCard;
   } else {
     featured =
+      layoutCards.find((c) => c.classList.contains("roulette-winner")) ||
       layoutCards.find((c) => c.id !== "localCard" && c.id !== "localScreenCard") ||
       layoutCards[0] ||
       null;
@@ -6380,8 +6451,12 @@ function syncGuestModQuickControls() {
     const el = document.getElementById(id);
     if (el) el.style.display = canMod ? "" : "none";
   }
+  if (typeof syncSharedNotesUI === "function") syncSharedNotesUI(latestSharedNotesText, "");
+  if (typeof syncGuestPulseBannerUI === "function") syncGuestPulseBannerUI(guestPulseState);
   if (typeof syncGuestActionItemsUI === "function") syncGuestActionItemsUI(guestActionItems);
   if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+  if (typeof syncGuestRouletteBannerUI === "function") syncGuestRouletteBannerUI(guestRouletteState);
+  if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
   if (els.btnRoomLockToggle) {
     els.btnRoomLockToggle.textContent = guestRoomLocked ? "🔐 Candado: Bloqueada" : "🔓 Candado: Abierta";
     els.btnRoomLockToggle.classList.toggle("is-active", guestRoomLocked);
@@ -6813,7 +6888,7 @@ function syncGuestDockMoreDot() {
   dot.classList.toggle("hidden", !(wbOn || capOn || recOn));
 }
 
-function renderGuestParticipantsModal() {
+function renderGuestParticipantsModal(force = false) {
   const list = document.getElementById("participantsModalList");
   if (!list) return;
   const rows = [];
@@ -6846,6 +6921,9 @@ function renderGuestParticipantsModal() {
       camText: "",
     });
   }
+  const key = JSON.stringify(rows);
+  if (!force && list.dataset.renderKey === key) return;
+  list.dataset.renderKey = key;
   list.innerHTML = "";
   for (const r of rows) {
     const row = document.createElement("div");
@@ -6918,7 +6996,7 @@ function syncGuestParticipantsUI() {
   const pClose = document.getElementById("btnCloseParticipantsModal");
   const closePModal = () => pModal?.classList.add("hidden");
   pBadge?.addEventListener("click", () => {
-    renderGuestParticipantsModal();
+    renderGuestParticipantsModal(true);
     pModal?.classList.remove("hidden");
   });
   pClose?.addEventListener("click", closePModal);
@@ -7318,10 +7396,24 @@ function renderGuestHandQueueBanner(ordered) {
   const qBanner = document.getElementById("handQueueBanner");
   if (!qBanner) return;
   if (!Array.isArray(ordered) || ordered.length === 0) {
-    qBanner.classList.add("hidden");
-    qBanner.innerHTML = "";
+    if (qBanner.dataset.renderKey !== "") {
+      qBanner.dataset.renderKey = "";
+      qBanner.classList.add("hidden");
+      qBanner.innerHTML = "";
+    }
     return;
   }
+  const canMod = canGuestModerate();
+  const key = JSON.stringify({
+    ordered,
+    canMod,
+    guestControlledMic,
+    selfId,
+    allowed: Array.from(guestAllowedSpeakers),
+    names: ordered.map((pid) => (pid === selfId ? `${guestNameValue || "Tú"} (Tú)` : getRemoteDisplayName(pid))),
+  });
+  if (qBanner.dataset.renderKey === key) return;
+  qBanner.dataset.renderKey = key;
   qBanner.innerHTML = "";
   const title = document.createElement("span");
   title.textContent = "✋ Orden de turnos:";
@@ -7331,7 +7423,7 @@ function renderGuestHandQueueBanner(ordered) {
     chip.className = "hand-queue-chip";
     const nm = pid === selfId ? `${guestNameValue || "Tú"} (Tú)` : getRemoteDisplayName(pid);
     chip.appendChild(document.createTextNode(`#${idx + 1} ${nm}`));
-    if (canGuestModerate()) {
+    if (canMod) {
       if (guestControlledMic && pid !== selfId) {
         const canSpeak = guestAllowedSpeakers.has(pid);
         const sp = document.createElement("button");
@@ -7426,6 +7518,9 @@ function syncGuestActionItemsUI(items) {
 
   const box = document.getElementById("tasksList");
   if (!box) return;
+  const tasksKey = JSON.stringify({ list, canEdit });
+  if (box.dataset.renderKey === tasksKey) return;
+  box.dataset.renderKey = tasksKey;
   if (list.length === 0) {
     box.innerHTML = `<div class="list-empty">Sin acuerdos registrados todavía.</div>`;
     return;
@@ -7492,6 +7587,15 @@ function applyGuestAgendaMessage(cm) {
   syncGuestAgendaUI(guestAgendaItems);
 }
 
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function syncGuestAgendaUI(items) {
   const canEdit = guestAuthMode !== "guest" && canGuestModerate();
   const list = Array.isArray(items) ? items : [];
@@ -7505,27 +7609,34 @@ function syncGuestAgendaUI(items) {
   const activeItem = list.find((a) => a.status === "active");
   const banner = document.getElementById("agendaNowBanner");
   if (banner) {
-    if (!activeItem) {
-      banner.classList.add("hidden"); banner.innerHTML = "";
-    } else {
-      banner.innerHTML = "";
-      const txt = document.createElement("span");
-      txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}`;
-      banner.appendChild(txt);
-      if (canEdit) {
-        const b = document.createElement("button"); b.type = "button"; b.className = "btn subtle-btn"; b.textContent = "⏭️ Siguiente";
-        b.onclick = () => {
-          const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
-          applyGuestAgendaMessage(cm); sendControl(cm);
-        };
-        banner.appendChild(b);
+    const bannerKey = JSON.stringify({ activeItem: activeItem || null, canEdit });
+    if (banner.dataset.renderKey !== bannerKey) {
+      banner.dataset.renderKey = bannerKey;
+      if (!activeItem) {
+        banner.classList.add("hidden"); banner.innerHTML = "";
+      } else {
+        banner.innerHTML = "";
+        const txt = document.createElement("span");
+        txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}`;
+        banner.appendChild(txt);
+        if (canEdit) {
+          const b = document.createElement("button"); b.type = "button"; b.className = "btn subtle-btn"; b.textContent = "⏭️ Siguiente";
+          b.onclick = () => {
+            const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
+            applyGuestAgendaMessage(cm); sendControl(cm);
+          };
+          banner.appendChild(b);
+        }
+        banner.classList.remove("hidden");
       }
-      banner.classList.remove("hidden");
     }
   }
 
   const box = document.getElementById("agendaList");
   if (!box) return;
+  const agKey = JSON.stringify({ list, canEdit });
+  if (box.dataset.renderKey === agKey) return;
+  box.dataset.renderKey = agKey;
   if (list.length === 0) {
     box.innerHTML = `<div class="list-empty">Aún no hay temas en la agenda.</div>`;
     return;
@@ -7581,17 +7692,28 @@ function spinGuestRouletteLocal() {
 
 function syncGuestRouletteBannerUI(r) {
   const banner = document.getElementById("rouletteBanner");
+  const canMod = canGuestModerate();
+  const rKey = JSON.stringify({ active: Boolean(r && r.active), winnerId: r?.winnerId || "", winnerName: r?.winnerName || "", remaining: Number(r?.remaining || 0), canMod });
+  if (banner && banner.dataset.renderKey === rKey) return;
+  if (banner) banner.dataset.renderKey = rKey;
+  const prevWinnerCard = document.querySelector(".video-card.roulette-winner");
   document.querySelectorAll(".video-card.roulette-winner").forEach((c) => c.classList.remove("roulette-winner"));
   if (!banner) return;
-  if (!r || !r.active) { banner.classList.add("hidden"); banner.innerHTML = ""; return; }
-  if (r.winnerId === selfId) els.localCard?.classList.add("roulette-winner");
-  else remoteCards.get(r.winnerId)?.card?.classList.add("roulette-winner");
+  if (!r || !r.active) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    if (prevWinnerCard) refreshStageLayout();
+    return;
+  }
+  const nextWinnerCard = r.winnerId === selfId ? els.localCard : remoteCards.get(r.winnerId)?.card;
+  nextWinnerCard?.classList.add("roulette-winner");
+  if (prevWinnerCard !== nextWinnerCard) refreshStageLayout();
 
   banner.innerHTML = "";
   const txt = document.createElement("span");
   txt.innerHTML = `🎯 <strong>¿Quién sigue?:</strong> ${escapeHtml(r.winnerName || "Participante")} <span class="tag">Faltan ${Number(r.remaining || 0)}</span>`;
   banner.appendChild(txt);
-  if (canGuestModerate()) {
+  if (canMod) {
     const acts = document.createElement("div"); acts.className = "pulse-actions";
     const again = document.createElement("button"); again.type = "button"; again.className = "btn subtle-btn"; again.textContent = "🎲 Siguiente";
     again.onclick = spinGuestRouletteLocal;
@@ -7617,6 +7739,10 @@ function syncGuestBreakoutBannerUI(br) {
   const recallBtn = document.getElementById("btnRecallBreakouts");
   if (recallBtn) recallBtn.disabled = !br || !br.active;
   if (!banner) return;
+  const canMod = canGuestModerate();
+  const brKey = JSON.stringify({ br: br || null, canMod });
+  if (banner.dataset.renderKey === brKey) return;
+  banner.dataset.renderKey = brKey;
   if (!br || !br.active || !Array.isArray(br.rooms) || br.rooms.length === 0) {
     banner.classList.add("hidden"); banner.innerHTML = ""; return;
   }
