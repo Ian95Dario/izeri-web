@@ -172,6 +172,7 @@ const MAX_GUEST_SAVED_ROOMS = 20;
 const meetingMinutes = [], liveCaptionsLog = [];
 let speechRec = null, captionsEnabled = false, interimCaptionText = "", captionErrorText = "", isTranscriptPanelOpen = false;
 let guestCountdownEndsAtMs = 0;
+let guestCountdownPausedSec = 0;
 let guestCountdownBy = "";
 let guestCountdownNotified = false;
 let guestCountdownWarned30s = false;
@@ -213,14 +214,16 @@ let wbToolsCollapsed = false, wbLastFeaturedState = null;
 let wbStickyColor = "#fef08a", wbSelectedOpId = "", wbSelectDrag = null;
 const wbLaserTrails = new Map();
 let wbLastLaserSentAt = 0, wbLastViewportSentAt = 0, wbApplyingFollowViewport = false;
-let latestSharedNotesText = "", sharedNotesSaveTimer = null;
+let latestSharedNotesText = "";
+let latestSharedNotesList = [];
 let guestPulseState = { active: false, topic: "", votes: {} };
 let guestActionItems = [];
 let guestAgendaItems = [];
+let bpmnController = null;
 let guestControlledMic = false;
 const guestAllowedSpeakers = new Set();
 let guestRouletteState = { active: false };
-let guestBreakoutState = { active: false, mainCode: "", rooms: [] };
+let guestBreakoutState = { active: false, mainCode: "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
 let focusModeEnabled = false;
 const guestRouletteSpokenIds = new Set();
 const wbCursors = new Map();
@@ -303,6 +306,7 @@ const els = {
   localSignalBars: document.getElementById("localSignalBars"),
   countdownBanner: document.getElementById("countdownBanner"),
   countdownBannerText: document.getElementById("countdownBannerText"),
+  btnPauseCountdown: document.getElementById("btnPauseCountdown"),
   btnStopCountdown: document.getElementById("btnStopCountdown"),
   modQuickBar: document.getElementById("modQuickBar"),
   btnMuteAll: document.getElementById("btnMuteAll"),
@@ -686,16 +690,19 @@ function teardownPeerConnection() {
   peerNames.clear();
   knownGuestPeerIds = null;
   latestSharedNotesText = "";
+  latestSharedNotesList = [];
   guestPulseState = { active: false, topic: "", votes: {} };
   guestActionItems = [];
   guestAgendaItems = [];
   guestControlledMic = false;
   guestAllowedSpeakers.clear();
   guestRouletteState = { active: false };
-  guestBreakoutState = { active: false, mainCode: "", rooms: [] };
+  guestBreakoutState = { active: false, mainCode: "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+  if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
   roomCaptionsActive = false;
   lastRemoteCaptionSpeaker = null;
   if (!captionsEnabled && typeof stopGuestSpeechRecognizerEngine === "function") stopGuestSpeechRecognizerEngine();
+  bpmnController?.reset?.();
   try { micMonitorTrack?.stop(); } catch (_) { }
   micMonitorTrack = null;
   raisedHandPeers.clear();
@@ -713,7 +720,7 @@ function teardownPeerConnection() {
   spotlightPeerId = "";
   spotlightByName = "";
   guestRoomLocked = false;
-  if (typeof guestCountdownEndsAtMs !== "undefined") { guestCountdownEndsAtMs = 0; guestCountdownBy = ""; }
+  if (typeof guestCountdownEndsAtMs !== "undefined") { guestCountdownEndsAtMs = 0; guestCountdownPausedSec = 0; guestCountdownBy = ""; }
   peerStatsMap.clear();
   guestAttendance.clear();
   if (typeof syncGuestModerationUI === "function") syncGuestModerationUI();
@@ -982,6 +989,7 @@ function wireControlChannel(dc) {
           from: cm.from,
           name: cm.name || peerNames.get(cm.from) || cm.from,
           text: cm.text,
+          room: cm.room || "",
           ts: cm.ts,
         });
         break;
@@ -1143,15 +1151,29 @@ function wireControlChannel(dc) {
         break;
 
       case "countdown":
-        guestCountdownEndsAtMs = Number(cm.countdownEndsAt || 0);
+        if (cm.modAction === "pause") {
+          guestCountdownEndsAtMs = 0;
+          guestCountdownPausedSec = Math.max(0, Number(cm.durationSec || 0));
+        } else if (Number(cm.countdownEndsAt || 0) > 0) {
+          guestCountdownEndsAtMs = Number(cm.countdownEndsAt);
+          guestCountdownPausedSec = 0;
+          guestCountdownNotified = false;
+          guestCountdownWarned30s = false;
+        } else {
+          guestCountdownEndsAtMs = 0;
+          guestCountdownPausedSec = 0;
+        }
         guestCountdownBy = cm.name || "";
-        guestCountdownNotified = false;
-        guestCountdownWarned30s = false;
         renderGuestCountdownTicker();
+        if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
         break;
 
       case "shared-notes":
-        if (typeof syncSharedNotesUI === "function") syncSharedNotesUI(cm.text || "", cm.name || "");
+        if (cm.modAction) {
+          if (typeof applyGuestSharedNoteMessage === "function") applyGuestSharedNoteMessage(cm);
+        } else if (typeof syncSharedNotesUI === "function") {
+          syncSharedNotesUI(latestSharedNotesList, cm.text || "", cm.name || "");
+        }
         break;
 
       case "pulse":
@@ -1184,15 +1206,39 @@ function wireControlChannel(dc) {
         break;
 
       case "breakouts":
-        if (cm.modAction === "recall" || !cm.breakouts) {
-          guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
-          showToast(`📣 ${cm.name || "El Host"} cerró las sub-salas. Volviendo a sala principal.`, true);
-          playCountdownBell();
+        if (cm.modAction === "recall" || !cm.breakouts || (!cm.breakouts.active && cm.modAction !== "sync")) {
+          const hadActive = Boolean(guestBreakoutState?.active);
+          guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+          if (hadActive) {
+            showToast(
+              cm.text === "timeout"
+                ? "⏰ Tiempo de sub-salas terminado. Regresando a la sala principal."
+                : `📣 ${cm.name || "El Host"} cerró las sub-salas. Volviendo a sala principal.`,
+              true
+            );
+            playCountdownBell();
+          }
         } else {
-          guestBreakoutState = cm.breakouts;
-          showToast(`🚪 ${cm.name || "El Host"} abrió sub-salas de trabajo`, true);
+          const wasActive = Boolean(guestBreakoutState?.active);
+          guestBreakoutState = {
+            active: Boolean(cm.breakouts.active),
+            mainCode: cm.breakouts.mainCode || "",
+            rooms: Array.isArray(cm.breakouts.rooms) ? cm.breakouts.rooms : [],
+            durationSec: Number(cm.breakouts.durationSec || 0),
+            endsAt: Number(cm.breakouts.endsAt || 0),
+            members: { ...(cm.breakouts.members || {}) },
+            by: cm.breakouts.by || "",
+          };
+          if (!wasActive && cm.modAction === "open") {
+            showToast(`🚪 ${cm.name || "El Host"} abrió sub-salas de trabajo`, true);
+          }
         }
+        if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
         if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
+        break;
+
+      case "bpmn":
+        bpmnController?.applyRemote?.(cm.text || "");
         break;
 
       case "room-closed":
@@ -1681,9 +1727,10 @@ const entry = {
   avatarCircle, nameEl, roleTagEl, sigBars, peerVol: 1.0, videoStream: null, audioStream: null,
 };
 entry.applyVol = () => {
+  const hiddenByBr = typeof isPeerHiddenByGuestBreakout === "function" && isPeerHiddenByGuestBreakout(peerId);
   const eff = Math.max(0, Math.min(1, masterVolume * entry.peerVol));
   audio.volume = eff;
-  audio.muted = eff === 0;
+  audio.muted = hiddenByBr || eff === 0;
   volLabel.textContent = eff === 0 ? "🔇" : "🔊";
 };
 
@@ -1721,6 +1768,7 @@ function attachRemoteTrack(peerId, track) {
     entry.video.onplaying = () => entry.placeholder.classList.add("hidden");
     entry.video.play().catch(() => { });
     if (!track.muted) entry.placeholder.classList.add("hidden");
+    if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
     track.onunmute = () => {
       entry.placeholder.classList.add("hidden");
       entry.video.play().catch(() => { });
@@ -1840,9 +1888,10 @@ function attachRemoteScreen(ownerId, track) {
     els.videoGrid.prepend(card);
     entry = { card, video, audioEl, titleEl, audioStream: null, controller, screenVol: 1.0 };
     entry.applyVol = () => {
+      const hiddenByBr = typeof isPeerHiddenByGuestBreakout === "function" && isPeerHiddenByGuestBreakout(ownerId);
       const vol = masterVolume * (entry.screenVol ?? 1.0);
       audioEl.volume = vol;
-      audioEl.muted = vol === 0;
+      audioEl.muted = hiddenByBr || vol === 0;
     };
     volRange.oninput = (e) => {
       e.stopPropagation();
@@ -1890,6 +1939,7 @@ function attachRemoteScreen(ownerId, track) {
     entry.video.play().catch(() => { });
   };
   track.onended = () => removeRemoteScreen(ownerId);
+  if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
 }
 
 function removeRemoteScreen(ownerId) {
@@ -1922,6 +1972,43 @@ function unlockAllAudio() {
   if (!blocked) els.btnUnlockAudio.style.display = "none";
 }
 
+function getGuestBreakoutRoom() {
+  return guestBreakoutState?.active ? (guestBreakoutState.members?.[selfId] || "") : "";
+}
+
+function isPeerHiddenByGuestBreakout(peerId) {
+  if (!guestBreakoutState?.active) return false;
+  const myRoom = getGuestBreakoutRoom();
+  const peerRoom = guestBreakoutState.members?.[peerId] || "";
+  return peerRoom !== myRoom;
+}
+
+function syncGuestChatRoomFilter(curRoom = getGuestBreakoutRoom()) {
+  if (!els.chatMessages) return;
+  for (const el of els.chatMessages.querySelectorAll(".chat-msg")) {
+    const r = el.dataset.room || "";
+    el.classList.toggle("hidden", r !== (curRoom || ""));
+  }
+}
+
+function syncGuestBreakoutVisibility() {
+  const curRoom = getGuestBreakoutRoom();
+  for (const [peerId, entry] of remoteCards.entries()) {
+    const hide = isPeerHiddenByGuestBreakout(peerId);
+    entry.card.style.display = hide ? "none" : "";
+    if (hide && pinnedCardEl === entry.card) pinnedCardEl = null;
+    entry.applyVol?.();
+  }
+  for (const [ownerId, entry] of remoteScreens.entries()) {
+    const hide = isPeerHiddenByGuestBreakout(ownerId);
+    entry.card.style.display = hide ? "none" : "";
+    if (hide && pinnedCardEl === entry.card) pinnedCardEl = null;
+    entry.applyVol?.();
+  }
+  syncGuestChatRoomFilter(curRoom);
+  refreshStageLayout();
+}
+
 function appendChatMessage(msg) {
   if (!msg || !msg.text) return;
   if (msg.msgId) {
@@ -1933,7 +2020,10 @@ function appendChatMessage(msg) {
 
   const isSelf = msg.from === selfId;
   const box = document.createElement("div");
+  const msgRoom = msg.room || "";
+  box.dataset.room = msgRoom;
   box.className = isSelf ? "chat-msg self" : "chat-msg";
+  if (msgRoom !== getGuestBreakoutRoom()) box.classList.add("hidden");
   const t = msg.ts ? new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const meta = document.createElement("div");
   meta.className = "chat-meta";
@@ -1967,13 +2057,15 @@ function sendChat() {
   }
   const msgId = randomId(6);
   const ts = Date.now();
-  appendChatMessage({ msgId, from: selfId, name: guestNameValue, text, ts });
+  const room = getGuestBreakoutRoom();
+  appendChatMessage({ msgId, from: selfId, name: guestNameValue, text, room, ts });
   sendControl({
     type: "chat",
     from: selfId,
     name: guestNameValue,
     msgId,
     text,
+    room,
     ts,
   });
   els.chatInput.value = "";
@@ -2232,15 +2324,25 @@ els.btnScreen.onclick = async () => {
   }
   try {
     const wantAudio = els.chkShareAudio ? !!els.chkShareAudio.checked : true;
+    const sup = navigator.mediaDevices.getSupportedConstraints?.() || {};
+    const displayAudioCfg = {
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+    };
+    if (sup.restrictOwnAudio) displayAudioCfg.restrictOwnAudio = true;
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { ideal: 30 } },
-        audio: wantAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+        audio: wantAudio ? displayAudioCfg : false,
       });
     } catch (audioCfgErr) {
       if (wantAudio && audioCfgErr && (audioCfgErr.name === "OverconstrainedError" || audioCfgErr.name === "TypeError")) {
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true });
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30 } },
+          audio: { echoCancellation: true },
+        }).catch(() => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true }));
       } else {
         throw audioCfgErr;
       }
@@ -2250,6 +2352,8 @@ els.btnScreen.onclick = async () => {
     if ("contentHint" in track) track.contentHint = "detail";
     if (wantAudio && stream.getAudioTracks().length === 0) {
       showToast("ℹ️ Pantalla compartida sin audio (en el selector elige pestaña o 'Toda la pantalla' con audio del sistema)", true);
+    } else if (wantAudio && track.getSettings?.().displaySurface === "monitor" && !sup.restrictOwnAudio) {
+      showToast("💡 Compartiendo audio de toda la pantalla: si notas eco de la llamada, comparte solo la 'Pestaña' del contenido", true);
     }
     screenStream = stream;
     els.localScreenVideo.srcObject = stream;
@@ -5548,7 +5652,8 @@ if (els.btnCreatePoll && els.pollComposer) {
   els.btnCreatePoll.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
     if (guestAuthMode === "guest") return;
-    if (els.chatDetails) els.chatDetails.open = true;
+    if (els.dockDetails) els.dockDetails.open = true;
+    syncGuestDockControlsTabUI("meeting");
     const willOpen = els.pollComposer.classList.contains("hidden");
     els.pollComposer.classList.toggle("hidden", !willOpen);
     if (willOpen) {
@@ -5987,15 +6092,24 @@ if (els.btnExportMinutes) {
         lines.push(``);
       }
     }
-    if (latestSharedNotesText.trim()) {
-      lines.push(`## Notas compartidas`, ``, latestSharedNotesText.trim(), ``);
+    const hasLegacyNotes = latestSharedNotesText.trim().length > 0;
+    if (latestSharedNotesList.length > 0 || hasLegacyNotes) {
+      lines.push(`## Notas compartidas`, ``);
+      for (const n of latestSharedNotesList) {
+        const who = n.by || "Moderador";
+        const t = n.ts ? ` (${new Date(n.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : "";
+        lines.push(`- **${who}${t}:** ${n.text}`);
+      }
+      if (hasLegacyNotes) lines.push(``, latestSharedNotesText.trim());
+      lines.push(``);
     }
     if (guestAgendaItems.length > 0) {
       lines.push(`## Agenda`);
       for (const a of guestAgendaItems) {
         const mark = a.status === "done" ? "✅" : (a.status === "active" ? "▶" : "⏳");
         const mins = a.minutes > 0 ? ` (${a.minutes} min)` : "";
-        lines.push(`- ${mark} ${a.title}${mins}`);
+        const spk = a.speaker ? ` — _Expositor:_ ${a.speaker}` : "";
+        lines.push(`- ${mark} ${a.title}${mins}${spk}`);
       }
       lines.push(``);
     }
@@ -6003,7 +6117,10 @@ if (els.btnExportMinutes) {
       lines.push(`## Acuerdos y tareas`);
       for (const it of guestActionItems) {
         const who = it.assignee ? ` — _Responsable:_ ${it.assignee}` : "";
-        lines.push(`- [${it.done ? "x" : " "}] ${it.text}${who}`);
+        const dates = (it.startDate || it.endDate)
+          ? ` — _Fechas:_ ${it.startDate || "..."} → ${it.endDate || "..."}`
+          : "";
+        lines.push(`- [${it.done ? "x" : " "}] ${it.text}${who}${dates}`);
       }
       lines.push(``);
     }
@@ -6050,8 +6167,8 @@ function syncGuestModeRestrictions(isGuestMode) {
   if (els.btnCaptions) els.btnCaptions.style.display = isGuestMode ? "none" : "";
   if (isGuestMode && els.btnRecordPause) els.btnRecordPause.style.display = "none";
 
-  // Chat: ocultar menú Reunión (Encuesta, Acta y Asistencia) al invitado.
-  document.getElementById("chatMeetingWrap")?.classList.toggle("hidden", isGuestMode);
+  // Controles de reunión: ocultar pestaña Reunión (Encuesta, Acta y Asistencia) al invitado.
+  if (typeof syncGuestDockControlsTabUI === "function") syncGuestDockControlsTabUI(canGuestModerate(), !isGuestMode);
   if (els.btnCreatePoll) els.btnCreatePoll.style.display = isGuestMode ? "none" : "";
   if (els.btnExportMinutes) els.btnExportMinutes.style.display = isGuestMode ? "none" : "";
   if (els.btnExportAttendance) els.btnExportAttendance.style.display = isGuestMode ? "none" : "";
@@ -6409,14 +6526,33 @@ document.getElementById("guestProfileNameInput")?.addEventListener("keydown", (e
   if (e.key === "Escape") { e.preventDefault(); setDocsGuestProfileEditMode(false); }
 });
 
+function getGuestTimerState() {
+  if (guestCountdownEndsAtMs > 0) return "running";
+  if (guestCountdownPausedSec > 0) return "paused";
+  return "idle";
+}
+
 function renderGuestCountdownTicker() {
   if (!els.countdownBanner || !els.countdownBannerText) return;
-  if (!guestCountdownEndsAtMs || guestCountdownEndsAtMs <= 0) {
+  const canMod = canGuestModerate();
+  if ((!guestCountdownEndsAtMs || guestCountdownEndsAtMs <= 0) && (!guestCountdownPausedSec || guestCountdownPausedSec <= 0)) {
     els.countdownBanner.classList.add("hidden");
     return;
   }
-  const remSec = Math.max(0, Math.ceil((guestCountdownEndsAtMs - Date.now()) / 1000));
   const by = guestCountdownBy ? ` · por ${guestCountdownBy}` : "";
+  if (guestCountdownEndsAtMs <= 0 && guestCountdownPausedSec > 0) {
+    els.countdownBannerText.textContent = `⏸️ Pausado: ${formatElapsedClock(guestCountdownPausedSec)}${by}`;
+    els.countdownBanner.classList.remove("hidden");
+    if (els.btnPauseCountdown) {
+      els.btnPauseCountdown.textContent = "▶ Reanudar";
+      els.btnPauseCountdown.style.display = canMod ? "inline-flex" : "none";
+    }
+    if (els.btnStopCountdown) {
+      els.btnStopCountdown.style.display = canMod ? "inline-flex" : "none";
+    }
+    return;
+  }
+  const remSec = Math.max(0, Math.ceil((guestCountdownEndsAtMs - Date.now()) / 1000));
   if (remSec <= 0) {
     els.countdownBannerText.textContent = `⏰ ¡Tiempo cumplido! (00:00)${by}`;
     if (!guestCountdownNotified) {
@@ -6424,6 +6560,7 @@ function renderGuestCountdownTicker() {
       playCountdownBell();
       showToast("🔔 ¡Tiempo cumplido! El cronómetro llegó a 00:00", true);
     }
+    if (els.btnPauseCountdown) els.btnPauseCountdown.style.display = "none";
   } else {
     els.countdownBannerText.textContent = `⏳ ${formatElapsedClock(remSec)}${by}`;
     if (remSec <= 30 && !guestCountdownWarned30s) {
@@ -6431,17 +6568,72 @@ function renderGuestCountdownTicker() {
       playCountdown30sWarn();
       showToast("⏳ Quedan 30 segundos en el cronómetro", true);
     }
+    if (els.btnPauseCountdown) {
+      els.btnPauseCountdown.textContent = "⏸️ Pausar";
+      els.btnPauseCountdown.style.display = canMod ? "inline-flex" : "none";
+    }
   }
   els.countdownBanner.classList.remove("hidden");
   if (els.btnStopCountdown) {
-    els.btnStopCountdown.style.display = canGuestModerate() ? "inline-flex" : "none";
+    els.btnStopCountdown.style.display = canMod ? "inline-flex" : "none";
   }
 }
 setInterval(renderGuestCountdownTicker, 500);
 
+let guestDockActiveTab = "call"; // "call" | "mod" | "meeting"
+
+function syncGuestDockControlsTabUI(canMod, allowMeeting = guestAuthMode !== "guest") {
+  const allowMod = Boolean(canMod);
+  const showMeetTab = Boolean(allowMeeting);
+  if (!allowMod && guestDockActiveTab === "mod") guestDockActiveTab = "call";
+  if (!showMeetTab && guestDockActiveTab === "meeting") guestDockActiveTab = "call";
+  const tabCall = document.getElementById("btnTabCallControls");
+  const tabMod = document.getElementById("btnTabModControls");
+  const tabMeet = document.getElementById("btnTabMeetingTools");
+  const callPane = document.getElementById("callControlsPane");
+  const meetPane = document.getElementById("meetingToolsPane");
+  const showMod = allowMod && guestDockActiveTab === "mod";
+  const showMeet = showMeetTab && guestDockActiveTab === "meeting";
+  tabMod?.classList.toggle("hidden", !allowMod);
+  tabMeet?.classList.toggle("hidden", !showMeetTab);
+  tabCall?.classList.toggle("active", !showMod && !showMeet);
+  tabMod?.classList.toggle("active", showMod);
+  tabMeet?.classList.toggle("active", showMeet);
+  callPane?.classList.toggle("hidden", showMod || showMeet);
+  if (els.modQuickBar) els.modQuickBar.classList.toggle("hidden", !showMod);
+  meetPane?.classList.toggle("hidden", !showMeet);
+}
+
+(() => {
+  const dockEl = document.getElementById("dockDetails");
+  document.getElementById("btnTabCallControls")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    guestDockActiveTab = "call";
+    syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
+    if (dockEl) dockEl.open = true;
+  });
+  document.getElementById("btnTabModControls")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!canGuestModerate()) return;
+    guestDockActiveTab = "mod";
+    syncGuestDockControlsTabUI(true, guestAuthMode !== "guest");
+    if (dockEl) dockEl.open = true;
+  });
+  document.getElementById("btnTabMeetingTools")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (guestAuthMode === "guest") return;
+    guestDockActiveTab = "meeting";
+    syncGuestDockControlsTabUI(canGuestModerate(), true);
+    if (dockEl) dockEl.open = true;
+  });
+})();
+
 function syncGuestModQuickControls() {
   const canMod = canGuestModerate();
-  if (els.modQuickBar) els.modQuickBar.classList.toggle("hidden", !canMod);
+  syncGuestDockControlsTabUI(canMod, guestAuthMode !== "guest");
   const btnCtrlMic = document.getElementById("btnControlledMic");
   if (btnCtrlMic) {
     btnCtrlMic.textContent = guestControlledMic ? "🎤 Dar palabra: ON" : "🎤 Dar palabra: OFF";
@@ -6451,12 +6643,13 @@ function syncGuestModQuickControls() {
     const el = document.getElementById(id);
     if (el) el.style.display = canMod ? "" : "none";
   }
-  if (typeof syncSharedNotesUI === "function") syncSharedNotesUI(latestSharedNotesText, "");
+  if (typeof syncSharedNotesUI === "function") syncSharedNotesUI(latestSharedNotesList, latestSharedNotesText, "");
   if (typeof syncGuestPulseBannerUI === "function") syncGuestPulseBannerUI(guestPulseState);
   if (typeof syncGuestActionItemsUI === "function") syncGuestActionItemsUI(guestActionItems);
   if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
   if (typeof syncGuestRouletteBannerUI === "function") syncGuestRouletteBannerUI(guestRouletteState);
   if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
+  bpmnController?.syncPermissions?.();
   if (els.btnRoomLockToggle) {
     els.btnRoomLockToggle.textContent = guestRoomLocked ? "🔐 Candado: Bloqueada" : "🔓 Candado: Abierta";
     els.btnRoomLockToggle.classList.toggle("is-active", guestRoomLocked);
@@ -6497,10 +6690,14 @@ if (els.btnStartCountdown) {
     if (mins > 999) mins = 999;
     if (els.countdownMinutesInput) els.countdownMinutesInput.value = String(mins);
     guestCountdownEndsAtMs = Date.now() + mins * 60 * 1000;
+    guestCountdownPausedSec = 0;
     guestCountdownBy = guestNameValue;
     guestCountdownNotified = false;
+    guestCountdownWarned30s = false;
     renderGuestCountdownTicker();
-    sendControl({ type: "countdown", from: selfId, name: guestNameValue, countdownEndsAt: guestCountdownEndsAtMs });
+    if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+    sendControl({ type: "countdown", from: selfId, name: guestNameValue, modAction: "start", countdownEndsAt: guestCountdownEndsAtMs, durationSec: mins * 60 });
+    showToast(`⏳ Cuenta regresiva iniciada (${mins} min)`, true);
   };
 }
 if (els.countdownMinutesInput) {
@@ -6508,13 +6705,39 @@ if (els.countdownMinutesInput) {
     if (e.key === "Enter") { e.preventDefault(); els.btnStartCountdown?.click(); }
   });
 }
+if (els.btnPauseCountdown) {
+  els.btnPauseCountdown.onclick = () => {
+    if (!canGuestModerate()) return;
+    if (guestCountdownEndsAtMs > 0) {
+      const remSec = Math.max(1, Math.ceil((guestCountdownEndsAtMs - Date.now()) / 1000));
+      guestCountdownEndsAtMs = 0;
+      guestCountdownPausedSec = remSec;
+      guestCountdownBy = guestCountdownBy || guestNameValue;
+      renderGuestCountdownTicker();
+      if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+      sendControl({ type: "countdown", from: selfId, name: guestNameValue, modAction: "pause", durationSec: remSec });
+    } else if (guestCountdownPausedSec > 0) {
+      const remSec = guestCountdownPausedSec;
+      guestCountdownEndsAtMs = Date.now() + remSec * 1000;
+      guestCountdownPausedSec = 0;
+      guestCountdownBy = guestNameValue;
+      guestCountdownNotified = false;
+      guestCountdownWarned30s = false;
+      renderGuestCountdownTicker();
+      if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+      sendControl({ type: "countdown", from: selfId, name: guestNameValue, modAction: "resume", countdownEndsAt: guestCountdownEndsAtMs, durationSec: remSec });
+    }
+  };
+}
 if (els.btnStopCountdown) {
   els.btnStopCountdown.onclick = () => {
     if (!canGuestModerate()) return;
     guestCountdownEndsAtMs = 0;
+    guestCountdownPausedSec = 0;
     guestCountdownBy = "";
     renderGuestCountdownTicker();
-    sendControl({ type: "countdown", from: selfId, name: guestNameValue, countdownEndsAt: 0 });
+    if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+    sendControl({ type: "countdown", from: selfId, name: guestNameValue, modAction: "stop", countdownEndsAt: 0 });
   };
 }
 if (els.btnExportAttendance) {
@@ -7008,8 +7231,6 @@ function syncGuestParticipantsUI() {
   const camMenu = document.getElementById("camQuickMenu");
   const dockMoreBtn = document.getElementById("btnDockMore");
   const dockMorePop = document.getElementById("dockMorePopover");
-  const chatMeetBtn = document.getElementById("btnChatMeetingMenu");
-  const chatMeetPop = document.getElementById("chatMeetingPopover");
   const chatEmojiBtn = document.getElementById("btnChatEmoji");
   const chatEmojiPop = document.getElementById("chatEmojiPopover");
 
@@ -7018,7 +7239,6 @@ function syncGuestParticipantsUI() {
       [micMenu, micQuickBtn],
       [camMenu, camQuickBtn],
       [dockMorePop, dockMoreBtn],
-      [chatMeetPop, chatMeetBtn],
       [chatEmojiPop, chatEmojiBtn],
     ].forEach(([pop, btn]) => {
       if (pop && pop !== exceptEl) {
@@ -7161,21 +7381,6 @@ function syncGuestParticipantsUI() {
     }
   });
 
-  chatMeetBtn?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const opening = chatMeetPop?.classList.contains("hidden");
-    closeAllDockMenus(opening ? chatMeetPop : null);
-    if (chatMeetPop) {
-      chatMeetPop.classList.toggle("hidden", !opening);
-      chatMeetBtn.setAttribute("aria-expanded", opening ? "true" : "false");
-    }
-  });
-  chatMeetPop?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (e.target.closest("button")) closeAllDockMenus();
-  });
-
   if (chatEmojiPop && els.chatInput) {
     const emojis = ["👍", "👏", "❤️", "😂", "🎉", "🙌", "🔥", "✅", "👀", "🤝", "🚀", "💯", "😮", "🙏", "🤔", "💡", "⭐", "😅"];
     for (const em of emojis) {
@@ -7207,7 +7412,7 @@ function syncGuestParticipantsUI() {
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".dock-split, #dockMoreWrap, #chatMeetingWrap, .chat-emoji-wrap")) {
+    if (!e.target.closest(".dock-split, #dockMoreWrap, .chat-emoji-wrap")) {
       closeAllDockMenus();
     }
   });
@@ -7228,22 +7433,108 @@ function syncGuestParticipantsUI() {
 })();
 
 // --- Sticky Swatches, Follow Presenter, Shared Notes & Quick Pulse (Web Portal) ---
-function syncSharedNotesUI(text, by) {
-  latestSharedNotesText = String(text || "");
-  const inp = document.getElementById("sharedNotesInput");
+function applyGuestSharedNoteMessage(cm) {
+  const act = cm.modAction;
+  if (act === "sync") {
+    latestSharedNotesList = Array.isArray(cm.notes) ? [...cm.notes] : [];
+  } else if (act === "add") {
+    const clean = String(cm.text || "").trim().slice(0, 4000);
+    if (!clean) return;
+    latestSharedNotesList.push({
+      id: cm.id || `note-${Date.now()}`,
+      text: clean,
+      by: cm.name || "Moderador",
+      ts: Number(cm.ts || Date.now()),
+    });
+  } else if (act === "delete") {
+    latestSharedNotesList = latestSharedNotesList.filter((n) => n.id !== cm.id);
+  }
+  syncSharedNotesUI(latestSharedNotesList, latestSharedNotesText, cm.name || "");
+}
+
+function formatGuestSharedNotesMarkdown(list, legacyText) {
+  const out = [`# Notas de la reunión — Izeri`, ``];
+  for (const n of (Array.isArray(list) ? list : [])) {
+    const who = n.by || "Moderador";
+    const t = n.ts ? ` (${new Date(n.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : "";
+    out.push(`- **${who}${t}:** ${n.text}`);
+  }
+  if (String(legacyText || "").trim()) {
+    if (out.length > 2) out.push(``);
+    out.push(String(legacyText).trim());
+  }
+  out.push(``);
+  return out.join("\n");
+}
+
+function syncSharedNotesUI(notesList, legacyText, by) {
+  latestSharedNotesList = Array.isArray(notesList) ? notesList : [];
+  latestSharedNotesText = String(legacyText || "");
+  const composer = document.getElementById("sharedNotesComposer");
   const meta = document.getElementById("sharedNotesMeta");
   const dot = document.getElementById("notesModifiedDot");
+  const listBox = document.getElementById("sharedNotesList");
   const canEditNotes = guestAuthMode !== "guest" && canGuestModerate();
-  if (inp) {
-    inp.readOnly = !canEditNotes;
-    if (!inp.matches(":focus") && inp.value !== latestSharedNotesText) inp.value = latestSharedNotesText;
-  }
+  if (composer) composer.classList.toggle("hidden", !canEditNotes);
   if (meta) {
     meta.textContent = !canEditNotes
-      ? `Solo lectura${by ? ` · Editado por ${by}` : ""} · Se incluye en Acta (.md)`
-      : `Notas colaborativas${by ? ` · Última edición: ${by}` : ""} · Se incluye en Acta (.md)`;
+      ? `Solo lectura · ${latestSharedNotesList.length} nota${latestSharedNotesList.length === 1 ? "" : "s"} · Se incluyen en Acta (.md)`
+      : `Notas colaborativas (${latestSharedNotesList.length}) · Se incluyen en Acta (.md)`;
   }
-  if (dot) dot.classList.toggle("hidden", !latestSharedNotesText.trim());
+  const hasAny = latestSharedNotesList.length > 0 || Boolean(latestSharedNotesText.trim());
+  if (dot) dot.classList.toggle("hidden", !hasAny);
+  if (!listBox) return;
+  const key = JSON.stringify({ list: latestSharedNotesList, legacy: latestSharedNotesText, by: by || "", canEditNotes });
+  if (listBox.dataset.renderKey === key) return;
+  listBox.dataset.renderKey = key;
+  listBox.innerHTML = "";
+  if (!hasAny) {
+    listBox.innerHTML = `<div class="list-empty">Sin notas registradas todavía.</div>`;
+    return;
+  }
+  for (const n of latestSharedNotesList) {
+    const card = document.createElement("div");
+    card.className = "shared-note-card";
+    const body = document.createElement("div");
+    body.className = "shared-note-body";
+    body.textContent = n.text || "";
+    const foot = document.createElement("div");
+    foot.className = "shared-note-foot";
+    const info = document.createElement("span");
+    const t = n.ts ? ` · ${new Date(n.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
+    info.textContent = `👤 ${n.by || "Moderador"}${t}`;
+    foot.appendChild(info);
+    if (canEditNotes && n.id) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn subtle-btn";
+      del.style.cssText = "padding:1px 6px;font-size:0.72rem";
+      del.textContent = "🗑️";
+      del.title = "Eliminar nota";
+      del.onclick = () => {
+        const cm = { type: "shared-notes", from: selfId, name: guestNameValue, modAction: "delete", id: n.id };
+        applyGuestSharedNoteMessage(cm);
+        sendControl(cm);
+      };
+      foot.appendChild(del);
+    }
+    card.append(body, foot);
+    listBox.appendChild(card);
+  }
+  if (latestSharedNotesText.trim()) {
+    const card = document.createElement("div");
+    card.className = "shared-note-card";
+    const body = document.createElement("div");
+    body.className = "shared-note-body";
+    body.textContent = latestSharedNotesText;
+    const foot = document.createElement("div");
+    foot.className = "shared-note-foot";
+    const info = document.createElement("span");
+    info.textContent = `👤 ${by || "Moderador"}`;
+    foot.appendChild(info);
+    card.append(body, foot);
+    listBox.appendChild(card);
+  }
 }
 
 function syncGuestPulseBannerUI(pulse) {
@@ -7349,19 +7640,34 @@ function syncGuestPulseBannerUI(pulse) {
   tabAgenda?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("agenda"); });
 
   const notesInp = document.getElementById("sharedNotesInput");
-  notesInp?.addEventListener("input", () => {
-    if (notesInp.readOnly) return;
-    latestSharedNotesText = notesInp.value;
-    document.getElementById("notesModifiedDot")?.classList.toggle("hidden", !latestSharedNotesText.trim());
-    clearTimeout(sharedNotesSaveTimer);
-    sharedNotesSaveTimer = setTimeout(() => {
-      sendControl({ type: "shared-notes", from: selfId, name: guestNameValue, text: notesInp.value });
-    }, 280);
+  const submitSharedNote = () => {
+    if (guestAuthMode === "guest" || !canGuestModerate() || !notesInp) return;
+    const text = notesInp.value.trim();
+    if (!text) return;
+    const cm = {
+      type: "shared-notes",
+      from: selfId,
+      name: guestNameValue,
+      modAction: "add",
+      id: `note-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      text,
+      ts: Date.now(),
+    };
+    applyGuestSharedNoteMessage(cm);
+    sendControl(cm);
+    notesInp.value = "";
+  };
+  document.getElementById("btnAddNote")?.addEventListener("click", submitSharedNote);
+  notesInp?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitSharedNote();
+    }
   });
   document.getElementById("btnDownloadNotes")?.addEventListener("click", () => {
-    const txt = (notesInp?.value || latestSharedNotesText || "").trim();
-    if (!txt) { showToast("Aún no hay notas escritas"); return; }
-    const blob = new Blob([`# Notas de la reunión — Izeri\n\n${txt}\n`], { type: "text/markdown;charset=utf-8" });
+    if (latestSharedNotesList.length === 0 && !latestSharedNotesText.trim()) { showToast("Aún no hay notas escritas"); return; }
+    const md = formatGuestSharedNotesMarkdown(latestSharedNotesList, latestSharedNotesText);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob), a = document.createElement("a");
     a.href = url; a.download = `notas-izeri.md`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 6000);
@@ -7477,7 +7783,15 @@ function applyGuestActionItemMessage(cm) {
   } else if (act === "add") {
     const clean = String(cm.text || "").trim().slice(0, 280);
     if (!clean) return;
-    guestActionItems.push({ id: cm.id || `act-${Date.now()}`, text: clean, assignee: String(cm.targetId || ""), done: false, by: cm.name || "" });
+    guestActionItems.push({
+      id: cm.id || `act-${Date.now()}`,
+      text: clean,
+      assignee: String(cm.targetId || ""),
+      startDate: String(cm.startDate || "").trim(),
+      endDate: String(cm.endDate || "").trim(),
+      done: false,
+      by: cm.name || "",
+    });
   } else if (act === "toggle") {
     guestActionItems = guestActionItems.map((it) => (it.id === cm.id ? { ...it, done: typeof cm.enabled === "boolean" ? cm.enabled : !it.done } : it));
   } else if (act === "delete") {
@@ -7528,7 +7842,7 @@ function syncGuestActionItemsUI(items) {
   box.innerHTML = "";
   for (const it of list) {
     const row = document.createElement("div");
-    row.className = "meeting-item-row" + (it.done ? " is-done" : "");
+    row.className = "meeting-item-row is-task-row" + (it.done ? " is-done" : "");
     const main = document.createElement("label");
     main.className = "meeting-item-main";
     const chk = document.createElement("input");
@@ -7544,6 +7858,15 @@ function syncGuestActionItemsUI(items) {
 
     const actions = document.createElement("div");
     actions.className = "meeting-item-actions";
+    if (it.startDate || it.endDate) {
+      const fmtD = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d);
+      const dTag = document.createElement("span");
+      dTag.className = "tag";
+      if (it.startDate && it.endDate) dTag.textContent = `📅 ${fmtD(it.startDate)} → ${fmtD(it.endDate)}`;
+      else if (it.startDate) dTag.textContent = `📅 Inicio: ${fmtD(it.startDate)}`;
+      else dTag.textContent = `📅 Fin: ${fmtD(it.endDate)}`;
+      actions.appendChild(dTag);
+    }
     if (it.assignee) {
       const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = `👤 ${it.assignee}`;
       actions.appendChild(tag);
@@ -7563,15 +7886,121 @@ function syncGuestActionItemsUI(items) {
   }
 }
 
+const AGENDA_TEMPLATES = {
+  standup: [
+    { title: "Qué se logró ayer", minutes: 5, speaker: "Equipo" },
+    { title: "Plan de hoy", minutes: 5, speaker: "Equipo" },
+    { title: "Bloqueos y apoyo", minutes: 5, speaker: "Anfitrión" },
+  ],
+  planning: [
+    { title: "Revisión de métricas", minutes: 10, speaker: "Anfitrión" },
+    { title: "Prioridades de la semana", minutes: 15, speaker: "Líder de proyecto" },
+    { title: "Asignación de tareas y fechas", minutes: 15, speaker: "Equipo" },
+    { title: "Dudas y cierre", minutes: 5, speaker: "Anfitrión" },
+  ],
+  client: [
+    { title: "Contexto y estado actual", minutes: 5, speaker: "Anfitrión" },
+    { title: "Demostración y entregables", minutes: 15, speaker: "Expositor" },
+    { title: "Comentarios y ajustes", minutes: 5, speaker: "Cliente" },
+    { title: "Próximos pasos y acuerdos", minutes: 5, speaker: "Anfitrión" },
+  ],
+  retro: [
+    { title: "¿Qué salió bien?", minutes: 10, speaker: "Equipo" },
+    { title: "¿Qué podemos mejorar?", minutes: 15, speaker: "Equipo" },
+    { title: "Acuerdos de mejora", minutes: 10, speaker: "Anfitrión" },
+    { title: "Cierre", minutes: 5, speaker: "Anfitrión" },
+  ],
+};
+
+function normalizeGuestAgendaPreloadList(rawItems) {
+  const out = [];
+  for (const raw of (Array.isArray(rawItems) ? rawItems : [])) {
+    const title = String(raw?.title ?? raw?.tema ?? raw?.topic ?? "").trim().slice(0, 160);
+    if (!title) continue;
+    const minsRaw = parseInt(raw?.minutes ?? raw?.minutos ?? raw?.duration ?? 0, 10);
+    const minutes = Number.isFinite(minsRaw) ? Math.max(0, Math.min(180, minsRaw)) : 0;
+    const speaker = String(raw?.speaker ?? raw?.expositor ?? raw?.presenter ?? "").trim().slice(0, 80);
+    out.push({
+      id: `ag-${Date.now()}-${out.length}-${Math.floor(Math.random() * 999)}`,
+      title,
+      minutes,
+      speaker,
+      status: out.length === 0 ? "active" : "pending",
+    });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+function parseGuestAgendaUploadContent(rawText) {
+  const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+  if (!text) return [];
+  if (text.startsWith("[") || text.startsWith("{")) {
+    const parsed = JSON.parse(text);
+    const arr = Array.isArray(parsed) ? parsed : (parsed?.agenda || parsed?.items || []);
+    return normalizeGuestAgendaPreloadList(arr);
+  }
+  const splitDelimLine = (line, delim) => {
+    const cols = [];
+    let cur = "", inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if (ch === delim && !inQ) {
+        cols.push(cur.trim()); cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    cols.push(cur.trim());
+    return cols;
+  };
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (lines.length === 0) return [];
+  const sample = lines[0];
+  const delim = sample.includes(";") ? ";" : (sample.includes("\t") ? "\t" : ",");
+  const rows = [];
+  lines.forEach((line, idx) => {
+    const cols = splitDelimLine(line, delim);
+    if (idx === 0 && /^(tema|t[ií]tulo|topic|title)$/i.test(cols[0] || "")) return;
+    if (!cols[0]) return;
+    rows.push({ title: cols[0], minutes: cols[1], speaker: cols[2] || "" });
+  });
+  return normalizeGuestAgendaPreloadList(rows);
+}
+
+function downloadGuestAgendaTemplateCSV() {
+  const csv = [
+    "Tema,Minutos,Expositor",
+    '"Bienvenida y objetivos",5,"Anfitrión"',
+    '"Revisión de avances",15,"Ana López"',
+    '"Acuerdos y próximos pasos",10,"Equipo"',
+    "",
+  ].join("\r\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = "plantilla-agenda-izeri.csv"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 6000);
+  showToast("📥 Plantilla CSV de agenda descargada", true);
+}
+
 function applyGuestAgendaMessage(cm) {
   const act = cm.modAction;
   if (act === "sync") {
-    guestAgendaItems = Array.isArray(cm.agenda) ? [...cm.agenda] : [];
+    guestAgendaItems = normalizeGuestAgendaPreloadList(cm.agenda || []);
   } else if (act === "add") {
     const clean = String(cm.text || "").trim().slice(0, 160);
     if (!clean) return;
     const hasActive = guestAgendaItems.some((a) => a.status === "active");
-    guestAgendaItems.push({ id: cm.id || `ag-${Date.now()}`, title: clean, minutes: Number(cm.durationSec || 0), status: hasActive ? "pending" : "active" });
+    guestAgendaItems.push({
+      id: cm.id || `ag-${Date.now()}`,
+      title: clean,
+      minutes: Number(cm.durationSec || 0),
+      speaker: String(cm.targetId || "").trim().slice(0, 80),
+      status: hasActive ? "pending" : "active",
+    });
   } else if (act === "activate") {
     guestAgendaItems = guestAgendaItems.map((a) => (a.id === cm.id ? { ...a, status: "active" } : (a.status === "active" ? { ...a, status: "done" } : a)));
   } else if (act === "next") {
@@ -7596,11 +8025,51 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+function startGuestAgendaTopicAndTimer(item) {
+  if (guestAuthMode === "guest" || !canGuestModerate() || !item) return;
+  if (item.status !== "active") {
+    const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "activate", id: item.id };
+    applyGuestAgendaMessage(cm);
+    sendControl(cm);
+  }
+  const mins = Number(item.minutes || 0);
+  if (mins > 0) {
+    guestCountdownEndsAtMs = Date.now() + mins * 60 * 1000;
+    guestCountdownPausedSec = 0;
+    guestCountdownBy = guestNameValue;
+    guestCountdownNotified = false;
+    guestCountdownWarned30s = false;
+    renderGuestCountdownTicker();
+    syncGuestAgendaUI(guestAgendaItems);
+    sendControl({ type: "countdown", from: selfId, name: guestNameValue, modAction: "start", countdownEndsAt: guestCountdownEndsAtMs, durationSec: mins * 60 });
+    showToast(`⏳ Tema "${item.title}" iniciado (${mins} min)`, true);
+  } else {
+    showToast(`🗂️ Tema "${item.title}" iniciado`, true);
+  }
+}
+
 function syncGuestAgendaUI(items) {
   const canEdit = guestAuthMode !== "guest" && canGuestModerate();
   const list = Array.isArray(items) ? items : [];
+  const timerState = getGuestTimerState();
   document.getElementById("agendaModifiedDot")?.classList.toggle("hidden", list.length === 0);
+  document.getElementById("agendaToolsRow")?.classList.toggle("hidden", !canEdit);
   document.getElementById("agendaComposer")?.classList.toggle("hidden", !canEdit);
+  const spkList = document.getElementById("agendaSpeakerOptions");
+  if (spkList) {
+    const names = [guestNameValue || "", ...Array.from(peerNames.values()).filter(Boolean)];
+    const uniq = Array.from(new Set(names.filter(Boolean)));
+    const spkKey = uniq.join("|");
+    if (spkList.dataset.renderKey !== spkKey) {
+      spkList.dataset.renderKey = spkKey;
+      spkList.innerHTML = "";
+      for (const nm of uniq) {
+        const opt = document.createElement("option");
+        opt.value = nm;
+        spkList.appendChild(opt);
+      }
+    }
+  }
   const nextBtn = document.getElementById("btnNextAgenda");
   if (nextBtn) nextBtn.style.display = canEdit && list.length > 0 ? "inline-flex" : "none";
   const meta = document.getElementById("agendaMeta");
@@ -7609,7 +8078,7 @@ function syncGuestAgendaUI(items) {
   const activeItem = list.find((a) => a.status === "active");
   const banner = document.getElementById("agendaNowBanner");
   if (banner) {
-    const bannerKey = JSON.stringify({ activeItem: activeItem || null, canEdit });
+    const bannerKey = JSON.stringify({ activeItem: activeItem || null, canEdit, timerState });
     if (banner.dataset.renderKey !== bannerKey) {
       banner.dataset.renderKey = bannerKey;
       if (!activeItem) {
@@ -7617,15 +8086,31 @@ function syncGuestAgendaUI(items) {
       } else {
         banner.innerHTML = "";
         const txt = document.createElement("span");
-        txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}`;
+        txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}${activeItem.speaker ? ` <span class="tag">🎤 ${escapeHtml(activeItem.speaker)}</span>` : ""}`;
         banner.appendChild(txt);
         if (canEdit) {
+          const acts = document.createElement("div");
+          acts.className = "pulse-actions";
+          if (timerState === "running") {
+            const pb = document.createElement("button"); pb.type = "button"; pb.className = "btn subtle-btn"; pb.textContent = "⏸️ Pausar";
+            pb.onclick = () => els.btnPauseCountdown?.click();
+            acts.appendChild(pb);
+          } else if (timerState === "paused") {
+            const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn subtle-btn"; rb.textContent = "▶ Reanudar";
+            rb.onclick = () => els.btnPauseCountdown?.click();
+            acts.appendChild(rb);
+          } else if (Number(activeItem.minutes || 0) > 0) {
+            const sb = document.createElement("button"); sb.type = "button"; sb.className = "btn subtle-btn"; sb.textContent = "▶ Iniciar tema";
+            sb.onclick = () => startGuestAgendaTopicAndTimer(activeItem);
+            acts.appendChild(sb);
+          }
           const b = document.createElement("button"); b.type = "button"; b.className = "btn subtle-btn"; b.textContent = "⏭️ Siguiente";
           b.onclick = () => {
             const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
             applyGuestAgendaMessage(cm); sendControl(cm);
           };
-          banner.appendChild(b);
+          acts.appendChild(b);
+          banner.appendChild(acts);
         }
         banner.classList.remove("hidden");
       }
@@ -7634,7 +8119,7 @@ function syncGuestAgendaUI(items) {
 
   const box = document.getElementById("agendaList");
   if (!box) return;
-  const agKey = JSON.stringify({ list, canEdit });
+  const agKey = JSON.stringify({ list, canEdit, timerState });
   if (box.dataset.renderKey === agKey) return;
   box.dataset.renderKey = agKey;
   if (list.length === 0) {
@@ -7644,18 +8129,30 @@ function syncGuestAgendaUI(items) {
   box.innerHTML = "";
   for (const a of list) {
     const row = document.createElement("div");
-    row.className = "meeting-item-row" + (a.status === "active" ? " is-active" : (a.status === "done" ? " is-done" : ""));
+    row.className = "meeting-item-row is-agenda-row" + (a.status === "active" ? " is-active" : (a.status === "done" ? " is-done" : ""));
     const main = document.createElement("div"); main.className = "meeting-item-main";
     const icon = document.createElement("span"); icon.textContent = a.status === "active" ? "▶" : (a.status === "done" ? "✅" : "⏳");
     const titleEl = document.createElement("span"); titleEl.className = "meeting-item-title"; titleEl.textContent = a.title; titleEl.title = a.title;
     main.append(icon, titleEl); row.appendChild(main);
     const actions = document.createElement("div"); actions.className = "meeting-item-actions";
+    if (a.speaker) { const sTag = document.createElement("span"); sTag.className = "tag"; sTag.textContent = `🎤 ${a.speaker}`; actions.appendChild(sTag); }
     if (a.minutes > 0) { const mTag = document.createElement("span"); mTag.className = "tag"; mTag.textContent = `${a.minutes}m`; actions.appendChild(mTag); }
     if (canEdit) {
-      if (a.status !== "active") {
+      if (a.status === "active" && timerState === "running") {
         const pb = document.createElement("button"); pb.type = "button"; pb.className = "btn subtle-btn";
-        pb.style.cssText = "padding:2px 6px;font-size:0.74rem"; pb.textContent = "▶";
-        pb.onclick = () => { const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "activate", id: a.id }; applyGuestAgendaMessage(cm); sendControl(cm); };
+        pb.style.cssText = "padding:2px 7px;font-size:0.74rem"; pb.textContent = "⏸️ Pausar"; pb.title = "Pausar cronómetro";
+        pb.onclick = () => els.btnPauseCountdown?.click();
+        actions.appendChild(pb);
+      } else if (a.status === "active" && timerState === "paused") {
+        const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn subtle-btn";
+        rb.style.cssText = "padding:2px 7px;font-size:0.74rem"; rb.textContent = "▶ Reanudar"; rb.title = "Reanudar cronómetro";
+        rb.onclick = () => els.btnPauseCountdown?.click();
+        actions.appendChild(rb);
+      } else if (a.status !== "active" || Number(a.minutes || 0) > 0) {
+        const pb = document.createElement("button"); pb.type = "button"; pb.className = "btn subtle-btn";
+        pb.style.cssText = "padding:2px 7px;font-size:0.74rem"; pb.textContent = "▶ Iniciar";
+        pb.title = Number(a.minutes || 0) > 0 ? "Iniciar tema y comenzar cronómetro" : "Iniciar tema";
+        pb.onclick = () => startGuestAgendaTopicAndTimer(a);
         actions.appendChild(pb);
       }
       const db = document.createElement("button"); db.type = "button"; db.className = "btn subtle-btn";
@@ -7734,45 +8231,112 @@ function generateGuestShortCode() {
   return out;
 }
 
+let guestBreakoutTickId = null;
+function formatGuestBreakoutRemaining(endsAtMs) {
+  const sec = Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function moveGuestToBreakoutRoom(targetRoom) {
+  if (!guestBreakoutState?.active) return;
+  if (!guestBreakoutState.members) guestBreakoutState.members = {};
+  if (targetRoom) guestBreakoutState.members[selfId] = targetRoom;
+  else delete guestBreakoutState.members[selfId];
+  syncGuestBreakoutVisibility();
+  syncGuestBreakoutBannerUI(guestBreakoutState);
+  sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "move", targetId: targetRoom || "" });
+}
+
+function updateGuestBreakoutTickerText() {
+  const br = guestBreakoutState;
+  const badge = document.getElementById("breakoutTimerBadge");
+  if (!br || !br.active || !br.endsAt) {
+    if (guestBreakoutTickId) { clearInterval(guestBreakoutTickId); guestBreakoutTickId = null; }
+    return;
+  }
+  if (badge) badge.textContent = `⏱ ${formatGuestBreakoutRemaining(br.endsAt)}`;
+  if (Date.now() >= br.endsAt) {
+    if (guestBreakoutTickId) { clearInterval(guestBreakoutTickId); guestBreakoutTickId = null; }
+    guestBreakoutState = { active: false, mainCode: br.mainCode || "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+    syncGuestBreakoutVisibility();
+    syncGuestBreakoutBannerUI(guestBreakoutState);
+    if (canGuestModerate()) {
+      sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "recall", text: "timeout" });
+    }
+    showToast("⏰ Tiempo de sub-salas terminado. Regresando a la sala principal.", true);
+    playCountdownBell();
+  }
+}
+
 function syncGuestBreakoutBannerUI(br) {
   const banner = document.getElementById("breakoutBanner");
   const recallBtn = document.getElementById("btnRecallBreakouts");
   if (recallBtn) recallBtn.disabled = !br || !br.active;
   if (!banner) return;
   const canMod = canGuestModerate();
-  const brKey = JSON.stringify({ br: br || null, canMod });
-  if (banner.dataset.renderKey === brKey) return;
+  const myRoom = br?.active ? (br.members?.[selfId] || "") : "";
+  const brKey = JSON.stringify({ br: br || null, canMod, myRoom });
+  if (banner.dataset.renderKey === brKey) {
+    updateGuestBreakoutTickerText();
+    return;
+  }
   banner.dataset.renderKey = brKey;
   if (!br || !br.active || !Array.isArray(br.rooms) || br.rooms.length === 0) {
+    if (guestBreakoutTickId) { clearInterval(guestBreakoutTickId); guestBreakoutTickId = null; }
     banner.classList.add("hidden"); banner.innerHTML = ""; return;
   }
-  const base = `${location.origin}${location.pathname}`;
   banner.innerHTML = "";
+  const counts = new Map();
+  for (const roomCode of Object.values(br.members || {})) {
+    if (roomCode) counts.set(roomCode, (counts.get(roomCode) || 0) + 1);
+  }
+  const activeRoomObj = myRoom ? br.rooms.find((r) => r.code === myRoom) : null;
   const title = document.createElement("span");
-  title.innerHTML = `🚪 <strong>Sub-salas activas</strong>${br.mainCode ? ` <span class="tag">Principal: ${escapeHtml(br.mainCode)}</span>` : ""}`;
+  title.innerHTML = `🚪 <strong>${activeRoomObj ? `En sub-sala: ${escapeHtml(activeRoomObj.name)}` : "Sub-salas activas"}</strong>`;
+  if (br.endsAt > 0) {
+    const tBadge = document.createElement("span");
+    tBadge.id = "breakoutTimerBadge";
+    tBadge.className = "tag";
+    tBadge.style.marginLeft = "6px";
+    tBadge.textContent = `⏱ ${formatGuestBreakoutRemaining(br.endsAt)}`;
+    title.appendChild(tBadge);
+    if (!guestBreakoutTickId) {
+      guestBreakoutTickId = setInterval(updateGuestBreakoutTickerText, 1000);
+    }
+  }
   const row = document.createElement("div"); row.className = "breakout-rooms-row";
+  if (myRoom) {
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "btn subtle-btn";
+    backBtn.textContent = "🏠 Volver a principal";
+    backBtn.onclick = () => {
+      moveGuestToBreakoutRoom("");
+      showToast("🏠 Regresando a la sala principal", true);
+    };
+    row.appendChild(backBtn);
+  }
   for (const r of br.rooms) {
-    const b = document.createElement("button"); b.type = "button"; b.className = "pulse-btn";
-    b.textContent = `🚪 ${r.name || r.code}`;
-    b.title = `Abrir ${r.name || "sub-sala"} en nueva pestaña (${r.code})`;
+    const b = document.createElement("button"); b.type = "button";
+    const isHere = myRoom === r.code;
+    b.className = isHere ? "pulse-btn is-active" : "pulse-btn";
+    const cnt = counts.get(r.code) || 0;
+    b.textContent = cnt > 0 ? `🚪 ${r.name || r.code} (${cnt})` : `🚪 ${r.name || r.code}`;
+    b.title = isHere ? `Ya estás en ${r.name || "esta sub-sala"}` : `Entrar inmediatamente a ${r.name || "sub-sala"}`;
+    b.disabled = isHere;
     b.onclick = () => {
-      window.open(`${base}#code=${encodeURIComponent(r.code)}`, "_blank", "noopener");
-      showToast(`🚪 Abriendo "${r.name || r.code}". Esta pestaña permanece conectada a la sala principal.`, true);
+      moveGuestToBreakoutRoom(r.code);
+      showToast(`🚪 Entraste a "${r.name || r.code}"`, true);
     };
     row.appendChild(b);
   }
-  const copyAll = document.createElement("button"); copyAll.type = "button"; copyAll.className = "btn subtle-btn"; copyAll.textContent = "📋 Copiar enlaces";
-  copyAll.onclick = async () => {
-    const lines = br.rooms.map((r) => `• ${r.name}: ${base}#code=${encodeURIComponent(r.code)}`);
-    if (br.mainCode) lines.push(`🏠 Sala principal: ${base}#code=${encodeURIComponent(br.mainCode)}`);
-    await navigator.clipboard.writeText(lines.join("\n"));
-    showToast("🔗 Enlaces de sub-salas copiados", true);
-  };
-  row.appendChild(copyAll);
   if (canGuestModerate()) {
-    const recall = document.createElement("button"); recall.type = "button"; recall.className = "btn subtle-btn"; recall.textContent = "📣 Llamar a todos";
+    const recall = document.createElement("button"); recall.type = "button"; recall.className = "btn subtle-btn"; recall.textContent = "📣 Cerrar y reunir";
     recall.onclick = () => {
-      guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
+      guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+      syncGuestBreakoutVisibility();
       syncGuestBreakoutBannerUI(guestBreakoutState);
       sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "recall" });
       showToast("📣 Sub-salas cerradas: se avisó a todos regresar", true);
@@ -7801,12 +8365,32 @@ function syncGuestBreakoutBannerUI(br) {
     if (guestAuthMode === "guest" || !canGuestModerate()) return;
     const inp = document.getElementById("taskInput");
     const sel = document.getElementById("taskAssigneeSelect");
+    const sInp = document.getElementById("taskStartDate");
+    const eInp = document.getElementById("taskEndDate");
     const text = (inp?.value || "").trim();
     if (!text) return;
-    const cm = { type: "action-item", from: selfId, name: guestNameValue, modAction: "add", id: `act-${Date.now()}-${Math.floor(Math.random() * 999)}`, text, targetId: sel?.value || "" };
+    const startDate = (sInp?.value || "").trim();
+    const endDate = (eInp?.value || "").trim();
+    if (startDate && endDate && endDate < startDate) {
+      showToast("⚠️ La fecha de fin no puede ser anterior a la fecha de inicio", true);
+      return;
+    }
+    const cm = {
+      type: "action-item",
+      from: selfId,
+      name: guestNameValue,
+      modAction: "add",
+      id: `act-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      text,
+      targetId: sel?.value || "",
+      startDate,
+      endDate,
+    };
     applyGuestActionItemMessage(cm);
     sendControl(cm);
     if (inp) inp.value = "";
+    if (sInp) sInp.value = "";
+    if (eInp) eInp.value = "";
   };
   document.getElementById("btnAddTask")?.addEventListener("click", addTask);
   document.getElementById("taskInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTask(); } });
@@ -7814,14 +8398,26 @@ function syncGuestBreakoutBannerUI(br) {
   const addAgenda = () => {
     if (guestAuthMode === "guest" || !canGuestModerate()) return;
     const inp = document.getElementById("agendaTitleInput");
+    const spkInp = document.getElementById("agendaSpeakerInput");
     const minsInp = document.getElementById("agendaMinutesInput");
     const title = (inp?.value || "").trim();
     if (!title) return;
+    const speaker = (spkInp?.value || "").trim();
     const mins = Math.max(0, Math.min(180, parseInt(minsInp?.value || "10", 10) || 0));
-    const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "add", id: `ag-${Date.now()}-${Math.floor(Math.random() * 999)}`, text: title, durationSec: mins };
+    const cm = {
+      type: "agenda",
+      from: selfId,
+      name: guestNameValue,
+      modAction: "add",
+      id: `ag-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      text: title,
+      targetId: speaker,
+      durationSec: mins,
+    };
     applyGuestAgendaMessage(cm);
     sendControl(cm);
     if (inp) inp.value = "";
+    if (spkInp) spkInp.value = "";
   };
   const stepAgendaMins = (delta) => {
     const minsInp = document.getElementById("agendaMinutesInput");
@@ -7834,6 +8430,41 @@ function syncGuestBreakoutBannerUI(br) {
   document.getElementById("btnAgendaMinPlus")?.addEventListener("click", () => stepAgendaMins(1));
   document.getElementById("btnAddAgenda")?.addEventListener("click", addAgenda);
   document.getElementById("agendaTitleInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAgenda(); } });
+  document.getElementById("agendaSpeakerInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAgenda(); } });
+  document.getElementById("agendaTemplateSelect")?.addEventListener("change", (e) => {
+    const sel = e.target;
+    const key = sel?.value || "";
+    if (!key || !AGENDA_TEMPLATES[key]) return;
+    if (guestAuthMode === "guest" || !canGuestModerate()) { sel.value = ""; return; }
+    const items = normalizeGuestAgendaPreloadList(AGENDA_TEMPLATES[key]);
+    const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "sync", agenda: items };
+    applyGuestAgendaMessage(cm);
+    sendControl(cm);
+    showToast(`🗂️ Plantilla cargada (${items.length} temas)`, true);
+    sel.value = "";
+  });
+  document.getElementById("btnDownloadAgendaTemplate")?.addEventListener("click", downloadGuestAgendaTemplateCSV);
+  const agFileIn = document.getElementById("agendaFileInput");
+  document.getElementById("btnUploadAgendaFile")?.addEventListener("click", () => agFileIn?.click());
+  agFileIn?.addEventListener("change", async () => {
+    const file = agFileIn.files?.[0];
+    agFileIn.value = "";
+    if (!file || guestAuthMode === "guest" || !canGuestModerate()) return;
+    try {
+      const text = await file.text();
+      const items = parseGuestAgendaUploadContent(text);
+      if (items.length === 0) {
+        showToast("⚠️ No se encontraron temas válidos en el archivo (usa Tema,Minutos,Expositor)", true);
+        return;
+      }
+      const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "sync", agenda: items };
+      applyGuestAgendaMessage(cm);
+      sendControl(cm);
+      showToast(`📤 Agenda precargada (${items.length} temas)`, true);
+    } catch (err) {
+      showToast("Error leyendo plantilla: " + (err?.message || err), true);
+    }
+  });
   document.getElementById("btnNextAgenda")?.addEventListener("click", () => {
     if (guestAuthMode === "guest" || !canGuestModerate()) return;
     const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
@@ -7851,8 +8482,7 @@ function syncGuestBreakoutBannerUI(br) {
     e.preventDefault(); e.stopPropagation();
     if (!canGuestModerate()) { showToast("Solo Host o Moderadores pueden abrir sub-salas", true); return; }
     const notice = document.getElementById("breakoutNotice");
-    const mainCode = (els.shortCodeIn?.value || "").trim();
-    if (notice) notice.textContent = mainCode ? `Código principal: ${mainCode}` : "Se abrirán sub-salas con enlaces directos compartidos.";
+    if (notice) notice.textContent = "Cada participante entra al instante conservando su nombre, cámara y micrófono. Al terminar el tiempo límite regresan automáticamente a la sala principal.";
     bModal?.classList.remove("hidden");
   });
   document.getElementById("btnCloseBreakoutModal")?.addEventListener("click", () => bModal?.classList.add("hidden"));
@@ -7862,22 +8492,36 @@ function syncGuestBreakoutBannerUI(br) {
     if (!canGuestModerate()) return;
     const mainCode = (els.shortCodeIn?.value || "").trim();
     const count = Math.max(2, Math.min(4, parseInt(document.getElementById("breakoutCountSelect")?.value || "2", 10) || 2));
+    const mins = Math.max(1, Math.min(180, parseInt(document.getElementById("breakoutMinutesInput")?.value || "5", 10) || 5));
     const customNames = (document.getElementById("breakoutNamesInput")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const rooms = [];
     for (let i = 0; i < count; i++) rooms.push({ name: customNames[i] || `Grupo ${i + 1}`, code: generateGuestShortCode() });
-    guestBreakoutState = { active: true, mainCode, rooms, by: guestNameValue };
+    const durationSec = mins * 60;
+    const endsAt = Date.now() + durationSec * 1000;
+    guestBreakoutState = { active: true, mainCode, rooms, durationSec, endsAt, members: {}, by: guestNameValue };
+    syncGuestBreakoutVisibility();
     syncGuestBreakoutBannerUI(guestBreakoutState);
     sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "open", breakouts: guestBreakoutState });
     bModal?.classList.add("hidden");
-    showToast(`🚪 ${rooms.length} sub-salas creadas y compartidas con la sala`, true);
+    showToast(`🚪 ${rooms.length} sub-salas creadas (${mins} min)`, true);
   });
 
   document.getElementById("btnRecallBreakouts")?.addEventListener("click", () => {
     if (!canGuestModerate()) return;
-    guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
+    guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
+    syncGuestBreakoutVisibility();
     syncGuestBreakoutBannerUI(guestBreakoutState);
     sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "recall" });
     bModal?.classList.add("hidden");
     showToast("📣 Sub-salas cerradas: regresando todos a la principal", true);
   });
 })();
+
+bpmnController = typeof window.initBpmnModeler === "function"
+  ? window.initBpmnModeler({
+      canEdit: () => guestAuthMode !== "guest" && canGuestModerate(),
+      sendSync: (jsonStr) => sendControl({ type: "bpmn", from: selfId, name: guestNameValue, text: jsonStr }),
+      notify: (msg) => showToast(msg, true),
+    })
+  : null;
+document.getElementById("btnOpenBpmn")?.addEventListener("click", () => bpmnController?.open());

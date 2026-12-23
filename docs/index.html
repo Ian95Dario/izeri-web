@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=38" />
+  <link rel="stylesheet" href="./guest.css?v=48" />
 </head>
 
 <body>
@@ -44,13 +44,17 @@
       </div>
       <div id="countdownBanner" class="countdown-banner hidden">
         <span id="countdownBannerText">⏳ 05:00</span>
-        <button id="btnStopCountdown" class="btn subtle-btn" type="button" style="display:none">✕ Detener</button>
+        <div class="pulse-actions">
+          <button id="btnPauseCountdown" class="btn subtle-btn" type="button" style="display:none">⏸️ Pausar</button>
+          <button id="btnStopCountdown" class="btn subtle-btn" type="button" style="display:none">✕ Detener</button>
+        </div>
       </div>
       <div id="handQueueBanner" class="hand-queue-banner hidden"></div>
       <div id="pulseBanner" class="pulse-banner hidden"></div>
       <div id="agendaNowBanner" class="agenda-now-banner hidden"></div>
       <div id="rouletteBanner" class="roulette-banner hidden"></div>
       <div id="breakoutBanner" class="breakout-banner hidden"></div>
+      <div id="pollsContainer" class="polls-container"></div>
       <div id="modClaimBanner" class="mod-claim-banner hidden" role="status">
         <span id="modClaimBannerText">🔑 Verificación de moderador</span>
         <div id="modClaimInlineForm" class="mod-claim-inline-form hidden">
@@ -61,27 +65,6 @@
           <button id="btnVerifyInlineModKey" class="btn primary subtle-btn" type="button">🛡️ Verificar</button>
         </div>
         <button id="btnDismissModBanner" class="btn subtle-btn" type="button" title="Ocultar aviso">✕</button>
-      </div>
-      <div id="modQuickBar" class="mod-quick-bar hidden">
-        <button id="btnMuteAll" class="btn subtle-btn" type="button" title="Silenciar micrófonos de toda la sala">🔇
-          Silenciar a todos</button>
-        <button id="btnControlledMic" class="btn subtle-btn" type="button"
-          title="Modo Dar la palabra: solo quienes tú autorices pueden abrir micrófono">🎤 Dar palabra: OFF</button>
-        <button id="btnRoomLockToggle" class="btn subtle-btn" type="button"
-          title="Bloquear o permitir nuevas entradas a la sala">🔓 Candado: Abierta</button>
-        <div class="mod-countdown-group" title="Duración de cuenta regresiva compartida en minutos">
-          <span class="mod-countdown-icon">⏳</span>
-          <div class="mod-countdown-stepper">
-            <button id="btnCountdownMinus" class="stepper-btn" type="button" title="Disminuir 1 minuto"
-              aria-label="Disminuir 1 minuto">−</button>
-            <input id="countdownMinutesInput" type="number" min="1" max="999" step="1" value="5" inputmode="numeric"
-              aria-label="Minutos del cronómetro" />
-            <span class="mod-countdown-unit">min</span>
-            <button id="btnCountdownPlus" class="stepper-btn" type="button" title="Aumentar 1 minuto"
-              aria-label="Aumentar 1 minuto">+</button>
-          </div>
-          <button id="btnStartCountdown" class="btn subtle-btn" type="button">Iniciar</button>
-        </div>
       </div>
       <div id="videoGrid" class="video-grid">
         <div class="video-card" id="localCard">
@@ -298,11 +281,17 @@
 
       <details id="dockDetails" class="card collapsible-card dock-card" open>
         <summary class="card-summary">
-          <span>Controles de llamada</span>
+          <span class="chat-panel-tabs">
+            <button id="btnTabCallControls" class="chat-panel-tab active" type="button">🎬 Controles de video</button>
+            <button id="btnTabModControls" class="chat-panel-tab hidden" type="button"
+              title="Controles de moderador (silenciar, dar palabra, candado y cronómetro)">🛡️ Moderador</button>
+            <button id="btnTabMeetingTools" class="chat-panel-tab" type="button"
+              title="Encuestas, pulso, ruleta, sub-salas, acta y asistencia">📋 Reunión</button>
+          </span>
           <span id="dockSummaryState" class="dock-summary-state"></span>
         </summary>
         <div class="card-body">
-          <div class="control-dock">
+          <div id="callControlsPane" class="control-dock">
             <div class="dock-row dock-row-compact">
               <div class="dock-group" aria-label="Audio, cámara y pantalla">
                 <div class="dock-split">
@@ -415,6 +404,11 @@
                       <span>🎨</span>
                       <span id="btnWhiteboardLabel">Pizarra</span>
                     </button>
+                    <button id="btnOpenBpmn" class="dock-btn" type="button"
+                      title="Abrir modelador de procesos BPMN 2.0">
+                      <span>🧩</span>
+                      <span>Procesos BPMN</span>
+                    </button>
                     <button id="btnCaptions" class="dock-btn" type="button" title="Subtítulos en vivo y transcripción">
                       <span>💬</span>
                       <span id="btnCaptionsLabel">Subtítulos</span>
@@ -458,6 +452,59 @@
               </div>
             </div>
           </div>
+          <div id="modQuickBar" class="mod-quick-bar mod-dock-pane hidden">
+            <button id="btnMuteAll" class="btn subtle-btn" type="button" title="Silenciar micrófonos de toda la sala">🔇
+              Silenciar a todos</button>
+            <button id="btnControlledMic" class="btn subtle-btn" type="button"
+              title="Modo Dar la palabra: solo quienes tú autorices pueden abrir micrófono">🎤 Dar palabra: OFF</button>
+            <button id="btnRoomLockToggle" class="btn subtle-btn" type="button"
+              title="Bloquear o permitir nuevas entradas a la sala">🔓 Candado: Abierta</button>
+            <div class="mod-countdown-group" title="Duración de cuenta regresiva compartida en minutos">
+              <span class="mod-countdown-icon">⏳</span>
+              <div class="mod-countdown-stepper">
+                <button id="btnCountdownMinus" class="stepper-btn" type="button" title="Disminuir 1 minuto"
+                  aria-label="Disminuir 1 minuto">−</button>
+                <input id="countdownMinutesInput" type="number" min="1" max="999" step="1" value="5" inputmode="numeric"
+                  aria-label="Minutos del cronómetro" />
+                <span class="mod-countdown-unit">min</span>
+                <button id="btnCountdownPlus" class="stepper-btn" type="button" title="Aumentar 1 minuto"
+                  aria-label="Aumentar 1 minuto">+</button>
+              </div>
+              <button id="btnStartCountdown" class="btn subtle-btn" type="button">Iniciar</button>
+            </div>
+          </div>
+          <div id="meetingToolsPane" class="dock-meeting-pane hidden">
+            <div class="dock-meeting-actions">
+              <button id="btnCreatePoll" class="btn subtle-btn" type="button" title="Crear encuesta en vivo">📊
+                Encuesta</button>
+              <button id="btnStartPulse" class="btn subtle-btn" type="button"
+                title="Lanzar pulso rápido (Sí / No / Duda)">⚡ Pulso rápido</button>
+              <button id="btnStartRoulette" class="btn subtle-btn" type="button"
+                title="Elegir aleatoriamente quién participa">🎯 ¿Quién sigue?</button>
+              <button id="btnOpenBreakouts" class="btn subtle-btn" type="button"
+                title="Crear sub-salas temporales para trabajar en grupos">🚪 Sub-salas</button>
+              <button id="btnExportMinutes" class="btn subtle-btn" type="button"
+                title="Descargar acta (.md) con chat, notas, tareas, agenda, encuestas y transcripción">📄 Acta (.md)</button>
+              <button id="btnExportAttendance" class="btn subtle-btn" type="button"
+                title="Descargar lista de asistencia (.csv)">📋 Asistencia (.csv)</button>
+            </div>
+            <div id="pollComposer" class="poll-composer hidden">
+              <div class="poll-composer-head">
+                <span>📊 Nueva encuesta</span>
+                <span id="pollOptionsCount" class="muted" style="font-size:0.74rem">2/6 opciones</span>
+              </div>
+              <input id="pollQuestionIn" type="text" maxlength="120"
+                placeholder="Escribe la pregunta de la encuesta..." />
+              <div id="pollOptionsList" class="poll-options-list"></div>
+              <div class="poll-composer-actions">
+                <button id="btnAddPollOption" class="btn subtle-btn" type="button">+ Agregar opción</button>
+                <div class="poll-composer-right">
+                  <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
+                  <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </details>
 
@@ -480,45 +527,10 @@
             <button id="btnChatAttach" class="btn subtle-btn" type="button"
               title="Enviar archivo directo P2P (máx. 8 MB)">📎 Archivo</button>
             <input id="chatFileInput" type="file" style="display:none" />
-            <div id="chatMeetingWrap" class="chat-meeting-wrap">
-              <button id="btnChatMeetingMenu" class="btn subtle-btn" type="button" aria-expanded="false"
-                title="Encuestas, pulso, ruleta, sub-salas, acta y asistencia">📋 Reunión ▾</button>
-              <div id="chatMeetingPopover" class="chat-meeting-popover hidden" role="menu">
-                <button id="btnCreatePoll" class="btn subtle-btn" type="button" title="Crear encuesta en vivo">📊
-                  Encuesta</button>
-                <button id="btnStartPulse" class="btn subtle-btn" type="button"
-                  title="Lanzar pulso rápido (Sí / No / Duda)">⚡ Pulso rápido</button>
-                <button id="btnStartRoulette" class="btn subtle-btn" type="button"
-                  title="Elegir aleatoriamente quién participa">🎯 ¿Quién sigue?</button>
-                <button id="btnOpenBreakouts" class="btn subtle-btn" type="button"
-                  title="Crear sub-salas temporales para trabajar en grupos">🚪 Sub-salas</button>
-                <button id="btnExportMinutes" class="btn subtle-btn" type="button"
-                  title="Descargar acta (.md) con chat, notas, tareas, agenda, encuestas y transcripción">📄 Acta (.md)</button>
-                <button id="btnExportAttendance" class="btn subtle-btn" type="button"
-                  title="Descargar lista de asistencia (.csv)">📋 Asistencia (.csv)</button>
-              </div>
-            </div>
           </span>
         </summary>
         <div class="card-body">
           <div id="chatPaneView">
-            <div id="pollComposer" class="poll-composer hidden">
-              <div class="poll-composer-head">
-                <span>📊 Nueva encuesta</span>
-                <span id="pollOptionsCount" class="muted" style="font-size:0.74rem">2/6 opciones</span>
-              </div>
-              <input id="pollQuestionIn" type="text" maxlength="120"
-                placeholder="Escribe la pregunta de la encuesta..." />
-              <div id="pollOptionsList" class="poll-options-list"></div>
-              <div class="poll-composer-actions">
-                <button id="btnAddPollOption" class="btn subtle-btn" type="button">+ Agregar opción</button>
-                <div class="poll-composer-right">
-                  <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
-                  <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
-                </div>
-              </div>
-            </div>
-            <div id="pollsContainer" class="polls-container"></div>
             <div id="chatMessages" class="chat-messages">
               <div class="list-empty">Conéctate a una sala para chatear en vivo.</div>
             </div>
@@ -539,14 +551,26 @@
                 incluyen en el Acta (.md)</span>
               <button id="btnDownloadNotes" class="btn subtle-btn" type="button">💾 .md</button>
             </div>
-            <textarea id="sharedNotesInput" rows="7" maxlength="20000"
-              placeholder="Escribe acuerdos, pendientes y responsables visibles para toda la sala..."></textarea>
+            <div id="sharedNotesComposer" class="shared-notes-composer">
+              <textarea id="sharedNotesInput" rows="2" maxlength="4000"
+                placeholder="Escribe una nota visible para toda la sala..."></textarea>
+              <button id="btnAddNote" class="btn primary subtle-btn" type="button">+ Nota</button>
+            </div>
+            <div id="sharedNotesList" class="meeting-items-list"></div>
           </div>
           <div id="tasksPaneView" class="meeting-subpane hidden">
             <div id="tasksMeta" class="hint" style="margin:0;font-size:0.74rem">Pendientes y acuerdos · Se incluyen en el Acta (.md)</div>
             <div id="tasksComposer" class="meeting-subpane-form">
               <input id="taskInput" type="text" maxlength="280" placeholder="Nuevo acuerdo o tarea..." />
               <select id="taskAssigneeSelect" title="Responsable"></select>
+              <label class="task-date-field" title="Fecha de inicio">
+                <span>Inicio</span>
+                <input id="taskStartDate" type="date" aria-label="Fecha de inicio" />
+              </label>
+              <label class="task-date-field" title="Fecha de fin">
+                <span>Fin</span>
+                <input id="taskEndDate" type="date" aria-label="Fecha de fin" />
+              </label>
               <button id="btnAddTask" class="btn primary subtle-btn" type="button">+ Agregar</button>
             </div>
             <div id="tasksList" class="meeting-items-list"></div>
@@ -556,8 +580,25 @@
               <span id="agendaMeta" class="hint" style="margin:0;font-size:0.74rem">Orden del día sincronizado</span>
               <button id="btnNextAgenda" class="btn subtle-btn" type="button">⏭️ Siguiente tema</button>
             </div>
+            <div id="agendaToolsRow" class="meeting-subpane-form agenda-tools-row">
+              <select id="agendaTemplateSelect" title="Elegir plantilla de ejemplo">
+                <option value="">📋 Ejemplos de plantilla...</option>
+                <option value="standup">⚡ Daily / Reunión diaria (15 min)</option>
+                <option value="planning">📅 Planeación semanal (45 min)</option>
+                <option value="client">🤝 Seguimiento con cliente (30 min)</option>
+                <option value="retro">🔄 Retrospectiva (40 min)</option>
+              </select>
+              <button id="btnDownloadAgendaTemplate" class="btn subtle-btn" type="button"
+                title="Descargar plantilla CSV de ejemplo">📥 Plantilla (.csv)</button>
+              <button id="btnUploadAgendaFile" class="btn subtle-btn" type="button"
+                title="Precargar agenda desde archivo CSV o JSON">📤 Cargar</button>
+              <input id="agendaFileInput" type="file" accept=".csv,.txt,.json" class="hidden" />
+            </div>
             <div id="agendaComposer" class="meeting-subpane-form">
               <input id="agendaTitleInput" type="text" maxlength="160" placeholder="Tema de la agenda..." />
+              <input id="agendaSpeakerInput" type="text" maxlength="80" list="agendaSpeakerOptions"
+                placeholder="Expositor (opcional)..." title="Expositor asignado" />
+              <datalist id="agendaSpeakerOptions"></datalist>
               <div class="mod-countdown-stepper agenda-duration-stepper" title="Duración estimada en minutos">
                 <button id="btnAgendaMinMinus" class="stepper-btn" type="button" title="Disminuir 1 minuto"
                   aria-label="Disminuir 1 minuto">−</button>
@@ -1111,13 +1152,18 @@
       </div>
       <p class="hint" style="margin-top:0">Crea grupos paralelos con enlaces rápidos para trabajar por equipos y volver cuando indiques.</p>
       <div class="stack">
-        <label>Cantidad de grupos
-          <select id="breakoutCountSelect">
-            <option value="2" selected>2 grupos</option>
-            <option value="3">3 grupos</option>
-            <option value="4">4 grupos</option>
-          </select>
-        </label>
+        <div class="meeting-subpane-form" style="gap:10px">
+          <label style="flex:1">Cantidad de grupos
+            <select id="breakoutCountSelect">
+              <option value="2" selected>2 grupos</option>
+              <option value="3">3 grupos</option>
+              <option value="4">4 grupos</option>
+            </select>
+          </label>
+          <label style="flex:1">Tiempo límite (minutos)
+            <input id="breakoutMinutesInput" type="number" min="1" max="180" value="5" />
+          </label>
+        </div>
         <label>Nombres (uno por línea, opcional)
           <textarea id="breakoutNamesInput" rows="3" placeholder="Diseño&#10;Desarrollo&#10;QA"></textarea>
         </label>
@@ -1130,10 +1176,132 @@
     </div>
   </div>
 
+  <div id="bpmnModal" class="entry-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="bpmnModalTitle">
+    <div class="entry-card bpmn-modal-card">
+      <div class="bpmn-topbar">
+        <div class="bpmn-topbar-left">
+          <h2 id="bpmnModalTitle" style="margin:0;font-size:1rem">🧩 Modelador BPMN 2.0</h2>
+          <input id="bpmnProcessName" type="text" maxlength="90" value="Proceso principal"
+            placeholder="Nombre del proceso..." aria-label="Nombre del proceso" />
+          <span id="bpmnModeBadge" class="tag">Editable</span>
+        </div>
+        <div class="bpmn-topbar-actions">
+          <select id="bpmnTemplateSelect" title="Cargar plantilla de proceso BPMN">
+            <option value="">📋 Plantillas BPMN...</option>
+            <option value="approval">✅ Proceso de aprobación (XOR)</option>
+            <option value="support">🎧 Atención con carriles (Pools)</option>
+            <option value="parallel">⚡ Flujo paralelo (AND)</option>
+          </select>
+          <div class="bpmn-zoom-grp">
+            <button id="btnBpmnZoomOut" class="btn subtle-btn" type="button" title="Alejar">−</button>
+            <button id="btnBpmnZoomReset" class="btn subtle-btn" type="button" title="Restablecer zoom">100%</button>
+            <button id="btnBpmnZoomIn" class="btn subtle-btn" type="button" title="Acercar">+</button>
+          </div>
+          <button id="btnBpmnImport" class="btn subtle-btn" type="button" title="Importar .bpmn o .json">📤
+            Importar</button>
+          <input id="bpmnFileInput" type="file" accept=".bpmn,.xml,.json" class="hidden" />
+          <button id="btnBpmnExportXml" class="btn subtle-btn" type="button" title="Descargar BPMN 2.0 XML">.bpmn</button>
+          <button id="btnBpmnExportSvg" class="btn subtle-btn" type="button" title="Descargar vector SVG">.svg</button>
+          <button id="btnBpmnExportPng" class="btn subtle-btn" type="button" title="Descargar imagen PNG">.png</button>
+          <button id="btnBpmnExportPdf" class="btn primary subtle-btn" type="button"
+            title="Descargar diagrama en PDF">📕 .pdf</button>
+          <button id="btnCloseBpmnModal" class="icon-close-btn" type="button" title="Cerrar">✕</button>
+        </div>
+      </div>
+
+      <div class="bpmn-workspace">
+        <aside id="bpmnPalette" class="bpmn-palette" aria-label="Paleta de elementos BPMN">
+          <div class="bpmn-palette-group">Herramientas</div>
+          <button class="bpmn-tool-btn active" data-bpmn-tool="select" type="button"
+            title="Seleccionar y mover elementos">🖱️ Seleccionar</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="pan" type="button" title="Mover lienzo">✋ Mover lienzo</button>
+          <div class="bpmn-palette-group">Eventos</div>
+          <button class="bpmn-tool-btn" data-bpmn-tool="startEvent" type="button"
+            title="Evento de inicio (círculo verde)">🟢 Inicio</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="intermediateEvent" type="button"
+            title="Evento intermedio (doble círculo)">🟡 Intermedio</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="endEvent" type="button"
+            title="Evento de fin (círculo rojo)">🔴 Fin</button>
+          <div class="bpmn-palette-group">Actividades</div>
+          <button class="bpmn-tool-btn" data-bpmn-tool="task" type="button" title="Tarea / Actividad">▭ Tarea</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="subprocess" type="button" title="Subproceso (+)">⊞
+            Subproceso</button>
+          <div class="bpmn-palette-group">Compuertas</div>
+          <button class="bpmn-tool-btn" data-bpmn-tool="xorGateway" type="button"
+            title="Compuerta exclusiva (XOR ×)">◇ Decisión (×)</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="andGateway" type="button"
+            title="Compuerta paralela (AND +)">◇ Paralela (+)</button>
+          <div class="bpmn-palette-group">Flujos y Áreas</div>
+          <button class="bpmn-tool-btn" data-bpmn-tool="sequenceFlow" type="button"
+            title="Conectar origen → destino (Flujo de secuencia)">➔ Secuencia</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="messageFlow" type="button"
+            title="Conectar mensaje entre áreas (punteado)">⇢ Mensaje</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="lane" type="button" title="Carril / Pool de rol o área">▤
+            Carril</button>
+          <button class="bpmn-tool-btn" data-bpmn-tool="annotation" type="button" title="Anotación de texto">🗒️
+            Nota</button>
+          <div class="bpmn-palette-actions">
+            <button id="btnBpmnUndo" class="btn subtle-btn" type="button" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
+            <button id="btnBpmnClear" class="btn danger-btn subtle-btn" type="button"
+              title="Vaciar diagrama">🗑️ Limpiar</button>
+          </div>
+        </aside>
+
+        <div id="bpmnCanvasWrap" class="bpmn-canvas-wrap">
+          <svg id="bpmnSvg" class="bpmn-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="bpmnStatusHint" class="bpmn-status-hint">Clic en un elemento o herramienta · Doble clic en nodo/flujo
+            para renombrar · Suprimir para borrar</div>
+        </div>
+
+        <aside id="bpmnPropsPanel" class="bpmn-props-panel" aria-label="Propiedades del elemento">
+          <div class="bpmn-props-title">Propiedades</div>
+          <div id="bpmnPropsEmpty" class="hint" style="margin:0">Selecciona un nodo, carril o conector para editar sus
+            detalles.</div>
+          <div id="bpmnPropsForm" class="stack hidden">
+            <label>Nombre / Etiqueta
+              <input id="bpmnPropLabel" type="text" maxlength="120" placeholder="Ej. Validar solicitud" />
+            </label>
+            <label id="bpmnPropRoleWrap">Responsable / Rol
+              <input id="bpmnPropRole" type="text" maxlength="80" placeholder="Ej. Finanzas / Ana" />
+            </label>
+            <label id="bpmnPropDurWrap">Duración estimada
+              <input id="bpmnPropDur" type="text" maxlength="30" placeholder="Ej. 10 min" />
+            </label>
+            <label id="bpmnPropTypeWrap">Tipo BPMN
+              <select id="bpmnPropType">
+                <option value="startEvent">Evento de Inicio</option>
+                <option value="intermediateEvent">Evento Intermedio</option>
+                <option value="endEvent">Evento de Fin</option>
+                <option value="task">Tarea</option>
+                <option value="subprocess">Subproceso</option>
+                <option value="xorGateway">Compuerta Exclusiva (×)</option>
+                <option value="andGateway">Compuerta Paralela (+)</option>
+                <option value="lane">Carril / Pool</option>
+                <option value="annotation">Anotación</option>
+                <option value="sequenceFlow">Flujo de secuencia</option>
+                <option value="messageFlow">Flujo de mensaje</option>
+              </select>
+            </label>
+            <label id="bpmnPropNotesWrap">Notas / Regla
+              <textarea id="bpmnPropNotes" rows="3" maxlength="400"
+                placeholder="Criterios o condiciones..."></textarea>
+            </label>
+            <div class="saved-room-btn-row">
+              <button id="btnBpmnDuplicate" class="btn subtle-btn" type="button">⧉ Duplicar</button>
+              <button id="btnBpmnDelete" class="btn danger-btn subtle-btn" type="button">🗑️ Eliminar</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=38"></script>
+  <script src="./bpmn.js?v=48"></script>
+  <script src="./guest.js?v=48"></script>
 </body>
 
 </html>
