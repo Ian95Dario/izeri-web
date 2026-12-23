@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=24" />
+  <link rel="stylesheet" href="./guest.css?v=32" />
 </head>
 
 <body>
@@ -25,8 +25,11 @@
     <div class="status-pills">
       <span id="meetingTimerBadge" class="pill pill-timer" title="Tiempo transcurrido de la reunión">⏱️ 00:00</span>
       <span id="recBadge" class="pill pill-rec" style="display:none" title="Grabación en curso">🔴 REC</span>
+      <span id="focusBadge" class="pill pill-focus hidden" title="Modo Enfoque activo: avisos y burbujas silenciados (F)">🔕 Enfoque</span>
       <span id="connBadge" class="pill">Sin conectar</span>
       <span id="roomBadge" class="pill">Sala: -</span>
+      <button id="participantsBadge" class="pill participants-pill" type="button"
+        title="Ver participantes conectados">👥 <span id="participantsCount">1</span></button>
       <button id="modRoleBadge" class="pill mod-role-pill hidden" type="button"
         title="Estado de tu correo en la Whitelist del Host">📧 Sesión</button>
       <button id="btnLeave" class="btn danger-btn" type="button" disabled>Salir</button>
@@ -43,10 +46,15 @@
         <span id="countdownBannerText">⏳ 05:00</span>
         <button id="btnStopCountdown" class="btn subtle-btn" type="button" style="display:none">✕ Detener</button>
       </div>
+      <div id="handQueueBanner" class="hand-queue-banner hidden"></div>
+      <div id="pulseBanner" class="pulse-banner hidden"></div>
+      <div id="agendaNowBanner" class="agenda-now-banner hidden"></div>
+      <div id="rouletteBanner" class="roulette-banner hidden"></div>
+      <div id="breakoutBanner" class="breakout-banner hidden"></div>
       <div id="modClaimBanner" class="mod-claim-banner hidden" role="status">
         <span id="modClaimBannerText">🔑 Verificación de moderador</span>
         <div id="modClaimInlineForm" class="mod-claim-inline-form hidden">
-          <input id="modClaimInlineKey" type="password" autocomplete="off"
+          <input id="modClaimInlineKey" type="password" autocomplete="new-password"
             placeholder="Clave secreta de moderador" />
           <button id="btnToggleInlineModKey" class="btn subtle-btn" type="button"
             title="Mostrar u ocultar clave">👁️</button>
@@ -57,6 +65,8 @@
       <div id="modQuickBar" class="mod-quick-bar hidden">
         <button id="btnMuteAll" class="btn subtle-btn" type="button" title="Silenciar micrófonos de toda la sala">🔇
           Silenciar a todos</button>
+        <button id="btnControlledMic" class="btn subtle-btn" type="button"
+          title="Modo Dar la palabra: solo quienes tú autorices pueden abrir micrófono">🎤 Dar palabra: OFF</button>
         <button id="btnRoomLockToggle" class="btn subtle-btn" type="button"
           title="Bloquear o permitir nuevas entradas a la sala">🔓 Candado: Abierta</button>
         <div class="mod-countdown-group" title="Duración de cuenta regresiva compartida en minutos">
@@ -134,6 +144,14 @@
                   aria-expanded="true" title="Mostrar u ocultar herramientas de pizarra">🛠️ Herramientas ▾</button>
               </div>
               <div class="wb-topbar-right">
+                <button id="btnWbFollow" class="screen-tool-btn" type="button"
+                  title="Seguir zoom y desplazamiento del presentador en la pizarra">🎯 Seguir</button>
+                <div class="wb-zoom-group" title="Zoom de pizarra (también con rueda del mouse)">
+                  <button id="btnWbZoomOut" class="screen-tool-btn" type="button" title="Alejar (−)">➖</button>
+                  <button id="btnWbZoomReset" class="screen-tool-btn wb-zoom-reset" type="button"
+                    title="Restablecer zoom al 100% y centrar">100%</button>
+                  <button id="btnWbZoomIn" class="screen-tool-btn" type="button" title="Acercar (+)">➕</button>
+                </div>
                 <button id="btnWbFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
                 <button id="btnWbClose" class="screen-tool-btn" type="button"
                   title="Cerrar pizarra (Host/Moderador)">✕</button>
@@ -143,6 +161,14 @@
               <div class="wb-group wb-tools">
                 <button class="screen-tool-btn wb-tool active" data-wb-tool="pen" type="button" title="Lápiz">✏️
                   Lápiz</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="pan" type="button"
+                  title="Desplazar lienzo (o mantén Espacio + arrastra)">✋ Mover</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="select" type="button"
+                  title="Seleccionar, mover, redimensionar o borrar elemento (Supr)">🩹 Elem.</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="laser" type="button"
+                  title="Puntero láser temporal">🔦 Láser</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="sticky" type="button"
+                  title="Nota adhesiva editable (Post-it)">🗒️ Nota</button>
                 <button class="screen-tool-btn wb-tool" data-wb-tool="highlighter" type="button"
                   title="Resaltador">🖍️</button>
                 <button class="screen-tool-btn wb-tool" data-wb-tool="eraser" type="button" title="Borrador">🧹</button>
@@ -151,7 +177,13 @@
                 <button class="screen-tool-btn wb-tool" data-wb-tool="line" type="button" title="Línea">─</button>
                 <button class="screen-tool-btn wb-tool" data-wb-tool="arrow" type="button" title="Flecha">➔</button>
                 <button class="screen-tool-btn wb-tool" data-wb-tool="rect" type="button" title="Rectángulo">□</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="rrect" type="button"
+                  title="Caja redondeada (Diagrama)">▢</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="diamond" type="button"
+                  title="Rombo de decisión (Diagrama)">◇</button>
                 <button class="screen-tool-btn wb-tool" data-wb-tool="circle" type="button" title="Círculo">○</button>
+                <button class="screen-tool-btn wb-tool" data-wb-tool="table" type="button"
+                  title="Tabla editable (arrastra para crear, clic en celda para editar)">▦ Tabla</button>
               </div>
               <div class="wb-group wb-style">
                 <button class="wb-color active" data-color="#0f172a" type="button" title="Negro"
@@ -196,7 +228,33 @@
                 <button id="btnWbLock" class="screen-tool-btn" type="button" title="Estado de bloqueo de edición">🔓
                   Todos</button>
                 <button id="btnWbClear" class="screen-tool-btn" type="button" title="Limpiar página actual">🗑️</button>
+                <button id="btnWbCopy" class="screen-tool-btn" type="button"
+                  title="Copiar imagen al portapapeles">📋</button>
                 <button id="btnWbSave" class="screen-tool-btn" type="button" title="Descargar PNG">💾</button>
+                <button id="btnWbExportAll" class="screen-tool-btn" type="button"
+                  title="Exportar todas las páginas para imprimir / guardar PDF">📑 PDF</button>
+              </div>
+              <div id="wbTableConfigBar" class="wb-table-bar hidden">
+                <label>Filas <input id="wbTableRows" class="wb-table-num" type="number" min="1" max="12" value="3" /></label>
+                <label>Columnas <input id="wbTableCols" class="wb-table-num" type="number" min="1" max="10" value="3" /></label>
+                <label class="wb-table-check"><input id="wbTableHeader" type="checkbox" checked /> Encabezado</label>
+                <span class="wb-table-tip">Arrastra o haz clic para crear · Clic o doble clic en celda para escribir (Tab avanza)</span>
+              </div>
+              <div id="wbStickyColorBar" class="wb-table-bar hidden">
+                <span>Color de nota:</span>
+                <div class="wb-sticky-swatches">
+                  <button class="wb-sticky-swatch active" data-sticky-color="#fef08a" type="button" title="Amarillo"
+                    style="background:#fef08a"></button>
+                  <button class="wb-sticky-swatch" data-sticky-color="#fbcfe8" type="button" title="Rosa"
+                    style="background:#fbcfe8"></button>
+                  <button class="wb-sticky-swatch" data-sticky-color="#bae6fd" type="button" title="Azul"
+                    style="background:#bae6fd"></button>
+                  <button class="wb-sticky-swatch" data-sticky-color="#bbf7d0" type="button" title="Verde"
+                    style="background:#bbf7d0"></button>
+                  <button class="wb-sticky-swatch" data-sticky-color="#fed7aa" type="button" title="Naranja"
+                    style="background:#fed7aa"></button>
+                </div>
+                <span class="wb-table-tip">Haz clic o arrastra para pegar nota · Clic para editar texto</span>
               </div>
             </div>
           </div>
@@ -206,6 +264,8 @@
             <canvas id="wbCursorCanvas" width="1280" height="720"></canvas>
             <input id="wbTextInput" class="wb-text-input" type="text" maxlength="120"
               placeholder="Escribe y pulsa Enter…" style="display:none" />
+            <textarea id="wbCellEditor" class="wb-cell-editor" rows="2" maxlength="220"
+              placeholder="Escribe en la celda…" style="display:none"></textarea>
           </div>
           <div class="wb-footer">
             <span id="wbStatusNote">Pizarra colaborativa · Pega imágenes con Ctrl+V</span>
@@ -243,16 +303,26 @@
         </summary>
         <div class="card-body">
           <div class="control-dock">
-            <div class="dock-row dock-row-primary">
+            <div class="dock-row dock-row-compact">
               <div class="dock-group" aria-label="Audio, cámara y pantalla">
-                <button id="btnMic" class="dock-btn is-muted" type="button">
-                  <span>🎙️</span>
-                  <span id="btnMicLabel">Activar mic</span>
-                </button>
-                <button id="btnCam" class="dock-btn is-muted" type="button">
-                  <span>📷</span>
-                  <span id="btnCamLabel">Encender cámara</span>
-                </button>
+                <div class="dock-split">
+                  <button id="btnMic" class="dock-btn is-muted" type="button">
+                    <span>🎙️</span>
+                    <span id="btnMicLabel">Activar mic</span>
+                  </button>
+                  <button id="btnMicQuick" class="dock-btn is-muted dock-split-caret" type="button"
+                    title="Elegir micrófono o salida de audio" aria-expanded="false">▾</button>
+                  <div id="micQuickMenu" class="dock-quick-menu hidden" role="menu"></div>
+                </div>
+                <div class="dock-split">
+                  <button id="btnCam" class="dock-btn is-muted" type="button">
+                    <span>📷</span>
+                    <span id="btnCamLabel">Encender cámara</span>
+                  </button>
+                  <button id="btnCamQuick" class="dock-btn is-muted dock-split-caret" type="button"
+                    title="Elegir cámara o fondo virtual" aria-expanded="false">▾</button>
+                  <div id="camQuickMenu" class="dock-quick-menu hidden" role="menu"></div>
+                </div>
                 <button id="btnScreen" class="dock-btn" type="button">
                   <span>🖥️</span>
                   <span id="btnScreenLabel">Compartir pantalla</span>
@@ -329,48 +399,58 @@
                     </div>
                   </div>
                 </div>
-                <button id="btnWhiteboard" class="dock-btn" type="button" title="Abrir o cerrar pizarra colaborativa">
-                  <span>🎨</span>
-                  <span id="btnWhiteboardLabel">Pizarra</span>
-                </button>
-                <button id="btnCaptions" class="dock-btn" type="button" title="Subtítulos en vivo y transcripción">
-                  <span>💬</span>
-                  <span id="btnCaptionsLabel">Subtítulos</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="dock-row dock-row-secondary">
-              <div class="dock-group" aria-label="Vista, grabación y ajustes">
                 <button id="btnLayout" class="dock-btn" type="button" title="Cambiar diseño de pantalla">
                   <span>⊞</span>
                   <span>Diseño</span>
                 </button>
-                <button id="btnPiP" class="dock-btn" type="button"
-                  title="Ventana flotante (Picture-in-Picture) del ponente o pantalla">
-                  <span>⧉</span>
-                  <span>Flotante</span>
-                </button>
-                <button id="btnRecord" class="dock-btn" type="button"
-                  title="Grabar reunión (cámaras, pantalla, pizarra y audio de todos)">
-                  <span>⏺️</span>
-                  <span id="btnRecordLabel">Grabar</span>
-                </button>
-                <button id="btnRecordPause" class="dock-btn" type="button" title="Pausar o reanudar grabación"
-                  style="display:none">
-                  <span>⏸️</span>
-                  <span id="btnRecordPauseLabel">Pausar</span>
-                </button>
-                <button id="btnSettings" class="dock-btn" type="button"
-                  title="Configuración de dispositivos, grabación, avisos y atajos">
-                  <span>⚙️</span>
-                  <span>Configuración</span>
-                </button>
-                <button id="btnUnlockAudio" class="btn primary" type="button" style="display:none">🔇 Activar
-                  sonido</button>
+                <div id="dockMoreWrap" class="dock-more-wrap">
+                  <button id="btnDockMore" class="dock-btn" type="button" title="Pizarra, subtítulos, grabación y ajustes"
+                    aria-expanded="false">
+                    <span>⋯</span>
+                    <span>Más</span>
+                    <span id="dockMoreDot" class="dock-more-dot hidden"></span>
+                  </button>
+                  <div id="dockMorePopover" class="dock-more-popover hidden" role="menu">
+                    <button id="btnWhiteboard" class="dock-btn" type="button" title="Abrir o cerrar pizarra colaborativa">
+                      <span>🎨</span>
+                      <span id="btnWhiteboardLabel">Pizarra</span>
+                    </button>
+                    <button id="btnCaptions" class="dock-btn" type="button" title="Subtítulos en vivo y transcripción">
+                      <span>💬</span>
+                      <span id="btnCaptionsLabel">Subtítulos</span>
+                    </button>
+                    <button id="btnRecord" class="dock-btn" type="button"
+                      title="Grabar reunión (cámaras, pantalla, pizarra y audio de todos)">
+                      <span>⏺️</span>
+                      <span id="btnRecordLabel">Grabar</span>
+                    </button>
+                    <button id="btnRecordPause" class="dock-btn" type="button" title="Pausar o reanudar grabación"
+                      style="display:none">
+                      <span>⏸️</span>
+                      <span id="btnRecordPauseLabel">Pausar</span>
+                    </button>
+                    <button id="btnPiP" class="dock-btn" type="button"
+                      title="Ventana flotante (Picture-in-Picture) del ponente o pantalla">
+                      <span>⧉</span>
+                      <span>Flotante</span>
+                    </button>
+                    <button id="btnFocusMode" class="dock-btn" type="button"
+                      title="Modo Enfoque: silenciar avisos y reacciones flotantes al presentar (F)">
+                      <span>🔕</span>
+                      <span id="btnFocusModeLabel">Enfoque</span>
+                    </button>
+                    <button id="btnSettings" class="dock-btn" type="button"
+                      title="Configuración de dispositivos, grabación, avisos y atajos">
+                      <span>⚙️</span>
+                      <span>Configuración</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div class="dock-secondary">
+                <button id="btnUnlockAudio" class="btn primary" type="button" style="display:none">🔇 Activar
+                  sonido</button>
                 <div class="volume-master">
                   <label for="masterVolume">🔊 <span id="masterVolumeVal">100%</span></label>
                   <input id="masterVolume" type="range" min="0" max="100" value="100" />
@@ -383,42 +463,113 @@
 
       <details id="chatDetails" class="card collapsible-card chat-stage-card" open>
         <summary class="card-summary">
-          <span>Chat de la sala <span id="chatStageBadge" class="tab-badge" style="display:none">0</span></span>
+          <span class="chat-panel-tabs">
+            <button id="btnTabChatView" class="chat-panel-tab active" type="button">💬 Chat <span id="chatStageBadge"
+                class="tab-badge" style="display:none">0</span></button>
+            <button id="btnTabNotesView" class="chat-panel-tab" type="button"
+              title="Notas colaborativas de la reunión">📝 Notas <span id="notesModifiedDot"
+                class="dock-more-dot hidden"></span></button>
+            <button id="btnTabTasksView" class="chat-panel-tab" type="button"
+              title="Acuerdos y tareas asignadas de la reunión">✅ Tareas <span id="tasksCountBadge"
+                class="tab-badge" style="display:none">0</span></button>
+            <button id="btnTabAgendaView" class="chat-panel-tab" type="button"
+              title="Orden del día y tiempos de la reunión">🗂️ Agenda <span id="agendaModifiedDot"
+                class="dock-more-dot hidden"></span></button>
+          </span>
           <span class="chat-summary-tools">
             <button id="btnChatAttach" class="btn subtle-btn" type="button"
               title="Enviar archivo directo P2P (máx. 8 MB)">📎 Archivo</button>
             <input id="chatFileInput" type="file" style="display:none" />
-            <button id="btnCreatePoll" class="btn subtle-btn" type="button" title="Crear encuesta en vivo">📊
-              Encuesta</button>
-            <button id="btnExportMinutes" class="btn subtle-btn" type="button"
-              title="Descargar acta (.md) con chat, encuestas y transcripción">📄 Acta</button>
-            <button id="btnExportAttendance" class="btn subtle-btn" type="button"
-              title="Descargar lista de asistencia (.csv)">📋 Asistencia</button>
+            <div id="chatMeetingWrap" class="chat-meeting-wrap">
+              <button id="btnChatMeetingMenu" class="btn subtle-btn" type="button" aria-expanded="false"
+                title="Encuestas, pulso, ruleta, sub-salas, acta y asistencia">📋 Reunión ▾</button>
+              <div id="chatMeetingPopover" class="chat-meeting-popover hidden" role="menu">
+                <button id="btnCreatePoll" class="btn subtle-btn" type="button" title="Crear encuesta en vivo">📊
+                  Encuesta</button>
+                <button id="btnStartPulse" class="btn subtle-btn" type="button"
+                  title="Lanzar pulso rápido (Sí / No / Duda)">⚡ Pulso rápido</button>
+                <button id="btnStartRoulette" class="btn subtle-btn" type="button"
+                  title="Elegir aleatoriamente quién participa">🎯 ¿Quién sigue?</button>
+                <button id="btnOpenBreakouts" class="btn subtle-btn" type="button"
+                  title="Crear sub-salas temporales para trabajar en grupos">🚪 Sub-salas</button>
+                <button id="btnExportMinutes" class="btn subtle-btn" type="button"
+                  title="Descargar acta (.md) con chat, notas, tareas, agenda, encuestas y transcripción">📄 Acta (.md)</button>
+                <button id="btnExportAttendance" class="btn subtle-btn" type="button"
+                  title="Descargar lista de asistencia (.csv)">📋 Asistencia (.csv)</button>
+              </div>
+            </div>
           </span>
         </summary>
         <div class="card-body">
-          <div id="pollComposer" class="poll-composer hidden">
-            <div class="poll-composer-head">
-              <span>📊 Nueva encuesta</span>
-              <span id="pollOptionsCount" class="muted" style="font-size:0.74rem">2/6 opciones</span>
-            </div>
-            <input id="pollQuestionIn" type="text" maxlength="120" placeholder="Escribe la pregunta de la encuesta..." />
-            <div id="pollOptionsList" class="poll-options-list"></div>
-            <div class="poll-composer-actions">
-              <button id="btnAddPollOption" class="btn subtle-btn" type="button">+ Agregar opción</button>
-              <div class="poll-composer-right">
-                <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
-                <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+          <div id="chatPaneView">
+            <div id="pollComposer" class="poll-composer hidden">
+              <div class="poll-composer-head">
+                <span>📊 Nueva encuesta</span>
+                <span id="pollOptionsCount" class="muted" style="font-size:0.74rem">2/6 opciones</span>
+              </div>
+              <input id="pollQuestionIn" type="text" maxlength="120"
+                placeholder="Escribe la pregunta de la encuesta..." />
+              <div id="pollOptionsList" class="poll-options-list"></div>
+              <div class="poll-composer-actions">
+                <button id="btnAddPollOption" class="btn subtle-btn" type="button">+ Agregar opción</button>
+                <div class="poll-composer-right">
+                  <button id="btnCancelPoll" class="btn" type="button">Cancelar</button>
+                  <button id="btnLaunchPoll" class="btn primary" type="button">Lanzar encuesta</button>
+                </div>
               </div>
             </div>
+            <div id="pollsContainer" class="polls-container"></div>
+            <div id="chatMessages" class="chat-messages">
+              <div class="list-empty">Conéctate a una sala para chatear en vivo.</div>
+            </div>
+            <div class="chat-form">
+              <input id="chatInput" type="text" placeholder="Escribe un mensaje y presiona Enter..." />
+              <div class="chat-emoji-wrap">
+                <button id="btnChatEmoji" class="btn subtle-btn chat-emoji-btn" type="button" title="Insertar emoji"
+                  aria-expanded="false">😊</button>
+                <div id="chatEmojiPopover" class="chat-emoji-popover hidden" role="menu" aria-label="Emojis rápidos">
+                </div>
+              </div>
+              <button id="btnSendChat" class="btn primary" type="button">Enviar</button>
+            </div>
           </div>
-          <div id="pollsContainer" class="polls-container"></div>
-          <div id="chatMessages" class="chat-messages">
-            <div class="list-empty">Conéctate a una sala para chatear en vivo.</div>
+          <div id="sharedNotesPaneView" class="shared-notes-pane hidden">
+            <div class="shared-notes-head">
+              <span id="sharedNotesMeta" class="hint" style="margin:0;font-size:0.74rem">Notas colaborativas · Se
+                incluyen en el Acta (.md)</span>
+              <button id="btnDownloadNotes" class="btn subtle-btn" type="button">💾 .md</button>
+            </div>
+            <textarea id="sharedNotesInput" rows="7" maxlength="20000"
+              placeholder="Escribe acuerdos, pendientes y responsables visibles para toda la sala..."></textarea>
           </div>
-          <div class="chat-form">
-            <input id="chatInput" type="text" placeholder="Escribe un mensaje y presiona Enter..." />
-            <button id="btnSendChat" class="btn primary" type="button">Enviar</button>
+          <div id="tasksPaneView" class="meeting-subpane hidden">
+            <div id="tasksMeta" class="hint" style="margin:0;font-size:0.74rem">Pendientes y acuerdos · Se incluyen en el Acta (.md)</div>
+            <div id="tasksComposer" class="meeting-subpane-form">
+              <input id="taskInput" type="text" maxlength="280" placeholder="Nuevo acuerdo o tarea..." />
+              <select id="taskAssigneeSelect" title="Responsable"></select>
+              <button id="btnAddTask" class="btn primary subtle-btn" type="button">+ Agregar</button>
+            </div>
+            <div id="tasksList" class="meeting-items-list"></div>
+          </div>
+          <div id="agendaPaneView" class="meeting-subpane hidden">
+            <div class="shared-notes-head">
+              <span id="agendaMeta" class="hint" style="margin:0;font-size:0.74rem">Orden del día sincronizado</span>
+              <button id="btnNextAgenda" class="btn subtle-btn" type="button">⏭️ Siguiente tema</button>
+            </div>
+            <div id="agendaComposer" class="meeting-subpane-form">
+              <input id="agendaTitleInput" type="text" maxlength="160" placeholder="Tema de la agenda..." />
+              <div class="mod-countdown-stepper agenda-duration-stepper" title="Duración estimada en minutos">
+                <button id="btnAgendaMinMinus" class="stepper-btn" type="button" title="Disminuir 1 minuto"
+                  aria-label="Disminuir 1 minuto">−</button>
+                <input id="agendaMinutesInput" type="number" min="0" max="180" step="1" value="10" inputmode="numeric"
+                  aria-label="Duración estimada en minutos" />
+                <span class="mod-countdown-unit">min</span>
+                <button id="btnAgendaMinPlus" class="stepper-btn" type="button" title="Aumentar 1 minuto"
+                  aria-label="Aumentar 1 minuto">+</button>
+              </div>
+              <button id="btnAddAgenda" class="btn primary subtle-btn" type="button">+ Tema</button>
+            </div>
+            <div id="agendaList" class="meeting-items-list"></div>
           </div>
         </div>
       </details>
@@ -526,7 +677,7 @@
           </label>
           <label id="guestModKeyRow">Clave de moderador (si tu correo está en la Whitelist)
             <div class="row-input-btn">
-              <input id="guestModKey" type="password" autocomplete="off"
+              <input id="guestModKey" type="password" autocomplete="new-password"
                 placeholder="Requerida para moderar · vacía si solo participas" />
               <button id="btnToggleGuestModKey" class="btn" type="button" title="Mostrar u ocultar clave">👁️</button>
             </div>
@@ -567,7 +718,7 @@
             </label>
             <label>Contraseña de la sala (si está protegida)
               <div class="row-input-btn">
-                <input id="shortPassIn" type="password" placeholder="Deja vacío si es abierta" />
+                <input id="shortPassIn" type="password" autocomplete="new-password" placeholder="Deja vacío si es abierta" />
                 <button id="btnToggleShortPass" class="btn" type="button" title="Mostrar u ocultar">👁️</button>
               </div>
             </label>
@@ -585,7 +736,7 @@
               <textarea id="offerIn" rows="3" placeholder="Pega aquí el código P2PMEET-OFFER:..."></textarea>
             </label>
             <label>Contraseña de la sala (si tiene)
-              <input id="manualPassIn" type="password" placeholder="Deja vacío si es abierta" />
+              <input id="manualPassIn" type="password" autocomplete="new-password" placeholder="Deja vacío si es abierta" />
             </label>
             <button id="btnGenAnswer" class="btn primary full-width" type="button">2. Generar código de respuesta
               (ANS)</button>
@@ -622,7 +773,7 @@
           </label>
           <label>Contraseña de la sala (si se requiere)
             <div class="row-input-btn">
-              <input id="guestOnlyPass" type="password" placeholder="Deja vacío si es abierta" />
+              <input id="guestOnlyPass" type="password" autocomplete="new-password" placeholder="Deja vacío si es abierta" />
               <button id="btnToggleGuestOnlyPass" class="btn" type="button" title="Mostrar u ocultar">👁️</button>
             </div>
           </label>
@@ -849,7 +1000,7 @@
           </label>
           <label style="margin-top:8px">Tu clave secreta de moderador
             <div class="row-input-btn">
-              <input id="cfgMyModKey" type="password" autocomplete="off" placeholder="Clave secreta de moderador" />
+              <input id="cfgMyModKey" type="password" autocomplete="new-password" placeholder="Clave secreta de moderador" />
               <button id="btnVerifyModKey" type="button" class="small">🔑 Validar</button>
             </div>
           </label>
@@ -861,6 +1012,12 @@
             avisos</label>
           <label class="checkbox-row"><input id="cfgReactionSounds" type="checkbox" checked /> Reproducir sonido en las
             reacciones</label>
+          <label class="checkbox-row"><input id="cfgDoorSounds" type="checkbox" checked /> Sonido sutil al entrar o salir
+            participantes</label>
+          <label class="checkbox-row"><input id="cfgCountdownWarn" type="checkbox" checked /> Aviso sonoro cuando falten
+            30 s en el cronómetro</label>
+          <label class="checkbox-row"><input id="cfgFollowPresenter" type="checkbox" /> Seguir vista de pizarra del
+            presentador automáticamente</label>
         </div>
         <div id="cfgCaptionLangSection">
           <hr class="cfg-sep" />
@@ -890,7 +1047,7 @@
             placeholder="turn:servidor:3478 o turns:servidor:5349" />
           <div class="form-grid" style="margin-top:8px;margin-bottom:0">
             <input id="cfgTurnUser" type="text" autocomplete="off" placeholder="Usuario TURN" />
-            <input id="cfgTurnPass" type="password" autocomplete="off" placeholder="Contraseña TURN" />
+            <input id="cfgTurnPass" type="password" autocomplete="new-password" placeholder="Contraseña TURN" />
           </div>
         </div>
       </div>
@@ -912,6 +1069,7 @@
           <div class="shortcut-item" data-guest-hide="true"><kbd>S</kbd><span>Activar o apagar subtítulos en vivo</span>
           </div>
           <div class="shortcut-item"><kbd>C</kbd><span>Desplegar u ocultar chat</span></div>
+          <div class="shortcut-item"><kbd>F</kbd><span>Activar o salir de Modo Enfoque</span></div>
           <div class="shortcut-item" data-guest-hide="true"><kbd>Ctrl+Z / Ctrl+Y</kbd><span>Deshacer / rehacer en
               pizarra</span></div>
         </div>
@@ -933,10 +1091,49 @@
     </div>
   </div>
 
+  <div id="participantsModal" class="entry-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="participantsModalTitle">
+    <div class="entry-card participants-modal-card">
+      <div class="layout-modal-header">
+        <h2 id="participantsModalTitle">👥 Participantes conectados</h2>
+        <button id="btnCloseParticipantsModal" class="icon-close-btn" type="button" title="Cerrar">✕</button>
+      </div>
+      <div id="participantsModalList" class="participants-modal-list"></div>
+    </div>
+  </div>
+
+  <div id="breakoutModal" class="entry-overlay hidden" role="dialog" aria-modal="true"
+    aria-labelledby="breakoutModalTitle">
+    <div class="entry-card breakout-modal-card">
+      <div class="layout-modal-header">
+        <h2 id="breakoutModalTitle">🚪 Sub-salas temporales</h2>
+        <button id="btnCloseBreakoutModal" class="icon-close-btn" type="button" title="Cerrar">✕</button>
+      </div>
+      <p class="hint" style="margin-top:0">Crea grupos paralelos con enlaces rápidos para trabajar por equipos y volver cuando indiques.</p>
+      <div class="stack">
+        <label>Cantidad de grupos
+          <select id="breakoutCountSelect">
+            <option value="2" selected>2 grupos</option>
+            <option value="3">3 grupos</option>
+            <option value="4">4 grupos</option>
+          </select>
+        </label>
+        <label>Nombres (uno por línea, opcional)
+          <textarea id="breakoutNamesInput" rows="3" placeholder="Diseño&#10;Desarrollo&#10;QA"></textarea>
+        </label>
+        <div id="breakoutNotice" class="hint" style="margin:0"></div>
+        <div class="saved-room-btn-row">
+          <button id="btnLaunchBreakouts" class="btn primary" type="button">🚀 Abrir sub-salas</button>
+          <button id="btnRecallBreakouts" class="btn subtle" type="button">📣 Cerrar y reunir en principal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./guest.js?v=24"></script>
+  <script src="./guest.js?v=32"></script>
 </body>
 
 </html>

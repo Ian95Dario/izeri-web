@@ -77,6 +77,9 @@ let pendingRenegotiate = false;
 let masterVolume = 1.0;
 
 let localStream = null;
+let micMonitorTrack = null;
+let lastMutedSpeakNoticeAt = 0;
+let mutedSpeakStreak = 0;
 let audioSender = null;
 let videoSender = null;
 let screenStream = null;
@@ -171,13 +174,18 @@ let speechRec = null, captionsEnabled = false, interimCaptionText = "", captionE
 let guestCountdownEndsAtMs = 0;
 let guestCountdownBy = "";
 let guestCountdownNotified = false;
+let guestCountdownWarned30s = false;
+let lastDoorSoundAt = 0;
+let knownGuestPeerIds = null;
 
 const DEFAULT_SETTINGS = {
   camDeviceId: "", micDeviceId: "", speakerDeviceId: "",
   echoCancellation: true, noiseSuppression: true, autoGainControl: true, mirrorLocalCam: true, camBgEffect: "none",
   joinMicAuto: false, joinCamAuto: false,
   recQuality: "720p", recIncludeWatermark: false, recIncludeCursors: true,
-  notifyToasts: true, notifySound: false, reactionSounds: true, captionLang: "es-MX",
+  notifyToasts: true, notifySound: false, reactionSounds: true,
+  doorSounds: true, countdownWarn: true, followPresenter: false,
+  captionLang: "es-MX",
   screenFitDefault: "contain", localPreviewCompact: true, enableShortcuts: true, pushToTalk: true,
   turnUrl: "", turnUser: "", turnPass: "",
 };
@@ -202,6 +210,19 @@ let wbPageIdx = 0, wbPageCount = 1, wbPagesOps = [[]], wbRedoStacks = [[]];
 let wbLocked = false, wbDrawing = false, wbStartPt = null, wbLastPt = null, wbPreviewPt = null;
 let wbCurrentOpId = "", wbLastCursorSentAt = 0, wbClearArmedTimer = null, wbPendingTextPt = null;
 let wbToolsCollapsed = false, wbLastFeaturedState = null;
+let wbStickyColor = "#fef08a", wbSelectedOpId = "", wbSelectDrag = null;
+const wbLaserTrails = new Map();
+let wbLastLaserSentAt = 0, wbLastViewportSentAt = 0, wbApplyingFollowViewport = false;
+let latestSharedNotesText = "", sharedNotesSaveTimer = null;
+let guestPulseState = { active: false, topic: "", votes: {} };
+let guestActionItems = [];
+let guestAgendaItems = [];
+let guestControlledMic = false;
+const guestAllowedSpeakers = new Set();
+let guestRouletteState = { active: false };
+let guestBreakoutState = { active: false, mainCode: "", rooms: [] };
+let focusModeEnabled = false;
+const guestRouletteSpokenIds = new Set();
 const wbCursors = new Map();
 const wbImageCache = new Map();
 const WB_CURSOR_PALETTE = ["#2563eb", "#dc2626", "#16a34a", "#ea580c", "#9333ea", "#0891b2"];
@@ -265,6 +286,9 @@ const els = {
   cfgNotifyToasts: document.getElementById("cfgNotifyToasts"),
   cfgNotifySound: document.getElementById("cfgNotifySound"),
   cfgReactionSounds: document.getElementById("cfgReactionSounds"),
+  cfgDoorSounds: document.getElementById("cfgDoorSounds"),
+  cfgCountdownWarn: document.getElementById("cfgCountdownWarn"),
+  cfgFollowPresenter: document.getElementById("cfgFollowPresenter"),
   cfgScreenFit: document.getElementById("cfgScreenFit"),
   cfgLocalPreviewCompact: document.getElementById("cfgLocalPreviewCompact"),
   cfgEnableShortcuts: document.getElementById("cfgEnableShortcuts"),
@@ -460,6 +484,34 @@ function playCountdownBell() {
   } catch (_) { }
 }
 
+function playDoorSound(kind) {
+  if (appSettings.doorSounds === false || focusModeEnabled) return;
+  const nowMs = Date.now();
+  if (nowMs - lastDoorSoundAt < 1400) return;
+  lastDoorSoundAt = nowMs;
+  try {
+    const ctx = getSharedSfxAudioCtx();
+    if (!ctx) return;
+    if (kind === "join") {
+      playToneStep(ctx, 523.25, 0, 0.11, 0.055, "sine");
+      playToneStep(ctx, 659.25, 0.08, 0.16, 0.06, "sine");
+    } else {
+      playToneStep(ctx, 523.25, 0, 0.11, 0.05, "sine");
+      playToneStep(ctx, 392.0, 0.09, 0.16, 0.045, "sine");
+    }
+  } catch (_) { }
+}
+
+function playCountdown30sWarn() {
+  if (appSettings.countdownWarn === false) return;
+  try {
+    const ctx = getSharedSfxAudioCtx();
+    if (!ctx) return;
+    playToneStep(ctx, 783.99, 0, 0.14, 0.07, "sine");
+    playToneStep(ctx, 987.77, 0.13, 0.22, 0.08, "sine");
+  } catch (_) { }
+}
+
 function playToneStep(ctx, freq, startOffset, dur, peak = 0.07, type = "sine", endFreq = null) {
   const now = ctx.currentTime + startOffset;
   const osc = ctx.createOscillator(), gain = ctx.createGain();
@@ -522,8 +574,8 @@ function playReactionSound(emoji) {
 }
 
 function showToast(text, force = false) {
-  if (appSettings.notifySound) playNotificationDing();
-  if (!force && !appSettings.notifyToasts) return;
+  if (appSettings.notifySound && (!focusModeEnabled || force)) playNotificationDing();
+  if (!force && (focusModeEnabled || !appSettings.notifyToasts)) return;
   const div = document.createElement("div");
   div.className = "toast";
   div.textContent = text;
@@ -632,6 +684,26 @@ function teardownPeerConnection() {
   for (const entry of remoteScreens.values()) entry.card.remove();
   remoteScreens.clear();
   peerNames.clear();
+  knownGuestPeerIds = null;
+  latestSharedNotesText = "";
+  guestPulseState = { active: false, topic: "", votes: {} };
+  guestActionItems = [];
+  guestAgendaItems = [];
+  guestControlledMic = false;
+  guestAllowedSpeakers.clear();
+  guestRouletteState = { active: false };
+  guestBreakoutState = { active: false, mainCode: "", rooms: [] };
+  roomCaptionsActive = false;
+  lastRemoteCaptionSpeaker = null;
+  if (!captionsEnabled && typeof stopGuestSpeechRecognizerEngine === "function") stopGuestSpeechRecognizerEngine();
+  if (typeof syncSharedNotesUI === "function") syncSharedNotesUI("", "");
+  if (typeof syncGuestPulseBannerUI === "function") syncGuestPulseBannerUI(guestPulseState);
+  if (typeof syncGuestActionItemsUI === "function") syncGuestActionItemsUI(guestActionItems);
+  if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
+  if (typeof syncGuestRouletteBannerUI === "function") syncGuestRouletteBannerUI(guestRouletteState);
+  if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
+  try { micMonitorTrack?.stop(); } catch (_) { }
+  micMonitorTrack = null;
   raisedHandPeers.clear();
   remoteRecordingPeers.clear();
   meetingStartedAt = 0;
@@ -870,10 +942,20 @@ function wireControlChannel(dc) {
             }
           }
           if (removedAny) refreshStageLayout();
+          const curPeerSet = new Set(Array.from(activeSet).filter((id) => id && id !== selfId));
+          if (knownGuestPeerIds !== null) {
+            let joined = false, left = false;
+            for (const id of curPeerSet) if (!knownGuestPeerIds.has(id)) joined = true;
+            for (const id of knownGuestPeerIds) if (!curPeerSet.has(id)) left = true;
+            if (joined) playDoorSound("join");
+            else if (left) playDoorSound("leave");
+          }
+          knownGuestPeerIds = curPeerSet;
         } else if (cm.from && cm.from !== selfId && !remoteCards.has(cm.from)) {
           createRemoteCard(cm.from);
         }
         updateRemoteLabels();
+        if (typeof syncGuestParticipantsUI === "function") syncGuestParticipantsUI();
         break;
 
       case "ping":
@@ -959,6 +1041,10 @@ function wireControlChannel(dc) {
         handleIncomingCaption(cm);
         break;
 
+      case "caption-sync":
+        if (typeof syncGuestRoomCaptionsState === "function") syncGuestRoomCaptionsState(Boolean(cm.enabled));
+        break;
+
       case "file":
         handleIncomingFileChunk(cm);
         break;
@@ -1006,6 +1092,12 @@ function wireControlChannel(dc) {
           guestModerators.clear();
           for (const id of cm.moderators) guestModerators.add(id);
         }
+        if (typeof cm.controlledMic === "boolean") guestControlledMic = cm.controlledMic;
+        if (Array.isArray(cm.allowedSpeakers)) {
+          guestAllowedSpeakers.clear();
+          for (const id of cm.allowedSpeakers) if (id) guestAllowedSpeakers.add(id);
+        }
+        if (typeof enforceGuestControlledMicLocal === "function") enforceGuestControlledMicLocal();
         if (cm.peerEmails && typeof cm.peerEmails === "object") {
           peerEmails.clear();
           for (const [id, em] of Object.entries(cm.peerEmails)) {
@@ -1057,7 +1149,53 @@ function wireControlChannel(dc) {
         guestCountdownEndsAtMs = Number(cm.countdownEndsAt || 0);
         guestCountdownBy = cm.name || "";
         guestCountdownNotified = false;
+        guestCountdownWarned30s = false;
         renderGuestCountdownTicker();
+        break;
+
+      case "shared-notes":
+        if (typeof syncSharedNotesUI === "function") syncSharedNotesUI(cm.text || "", cm.name || "");
+        break;
+
+      case "pulse":
+        if (cm.modAction === "start") {
+          guestPulseState = { active: true, topic: String(cm.text || "").trim(), votes: {} };
+        } else if (cm.modAction === "clear") {
+          guestPulseState = { active: false, topic: "", votes: {} };
+        } else if (cm.modAction === "sync") {
+          guestPulseState = { active: true, topic: String(cm.text || "").trim(), votes: { ...(cm.pulseVotes || {}) } };
+        } else if (cm.modAction === "vote" && guestPulseState.active && cm.from) {
+          const val = cm.text || "";
+          if (!val || guestPulseState.votes[cm.from] === val) delete guestPulseState.votes[cm.from];
+          else guestPulseState.votes[cm.from] = val;
+        }
+        if (typeof syncGuestPulseBannerUI === "function") syncGuestPulseBannerUI(guestPulseState);
+        break;
+
+      case "action-item":
+        if (typeof applyGuestActionItemMessage === "function") applyGuestActionItemMessage(cm);
+        break;
+
+      case "agenda":
+        if (typeof applyGuestAgendaMessage === "function") applyGuestAgendaMessage(cm);
+        break;
+
+      case "roulette":
+        if (cm.modAction === "clear") guestRouletteState = { active: false };
+        else guestRouletteState = cm.roulette || { active: true, winnerId: cm.targetId || "", winnerName: cm.name || "", remaining: Number(cm.durationSec || 0), by: cm.text || "" };
+        if (typeof syncGuestRouletteBannerUI === "function") syncGuestRouletteBannerUI(guestRouletteState);
+        break;
+
+      case "breakouts":
+        if (cm.modAction === "recall" || !cm.breakouts) {
+          guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
+          showToast(`📣 ${cm.name || "El Host"} cerró las sub-salas. Volviendo a sala principal.`, true);
+          playCountdownBell();
+        } else {
+          guestBreakoutState = cm.breakouts;
+          showToast(`🚪 ${cm.name || "El Host"} abrió sub-salas de trabajo`, true);
+        }
+        if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
         break;
 
       case "room-closed":
@@ -1622,7 +1760,11 @@ function attachRemoteAudioSpeakerDetector(entry) {
         const v = Math.abs(data[i] - 128) / 128;
         if (v > peak) peak = v;
       }
-      entry.card.classList.toggle("speaking", peak > 0.05);
+      const isSpeaking = peak > 0.05;
+      entry.card.classList.toggle("speaking", isSpeaking);
+      if (isSpeaking && entry.peerId) {
+        lastRemoteCaptionSpeaker = { id: entry.peerId, name: getRemoteDisplayName(entry.peerId), at: Date.now() };
+      }
     }, 180);
   } catch (_) { }
 }
@@ -1650,6 +1792,15 @@ function attachRemoteScreen(ownerId, track) {
     titleEl.textContent = `Pantalla de ${getRemoteDisplayName(ownerId)}`;
     const rightWrap = document.createElement("div");
     rightWrap.className = "screen-label-actions";
+    const volWrap = document.createElement("label");
+    volWrap.className = "screen-vol-wrap";
+    volWrap.title = "Volumen individual de esta pantalla compartida";
+    volWrap.onclick = (e) => e.stopPropagation();
+    const volIcon = document.createElement("span"); volIcon.textContent = "🔊";
+    const volRange = document.createElement("input");
+    volRange.type = "range"; volRange.min = "0"; volRange.max = "100"; volRange.value = "100";
+    volRange.className = "screen-vol-slider";
+    volWrap.append(volIcon, volRange);
     const btnScreenPip = document.createElement("button");
     btnScreenPip.type = "button";
     btnScreenPip.className = "pip-btn";
@@ -1659,22 +1810,31 @@ function attachRemoteScreen(ownerId, track) {
     const tag = document.createElement("span");
     tag.className = "tag host";
     tag.textContent = "Pantalla";
-    rightWrap.append(btnScreenPip, tag);
+    rightWrap.append(volWrap, btnScreenPip, tag);
     label.append(titleEl, rightWrap);
     card.append(viewport, audioEl, label);
 
     const controller = setupScreenViewport(card, viewport, video, canvas, ownerId);
     card.onclick = (ev) => {
-      if (ev.target.closest("button") || ev.target.closest(".screen-toolbar")) return;
+      if (ev.target.closest("button") || ev.target.closest(".screen-toolbar") || ev.target.closest(".screen-vol-wrap")) return;
       if (controller.zoom > 1 || controller.annotMode !== "none") return;
       pinnedCardEl = card;
       refreshStageLayout();
     };
     els.videoGrid.prepend(card);
-    entry = { card, video, audioEl, titleEl, audioStream: null, controller };
+    entry = { card, video, audioEl, titleEl, audioStream: null, controller, screenVol: 1.0 };
     entry.applyVol = () => {
-      audioEl.volume = masterVolume;
-      audioEl.muted = masterVolume === 0;
+      const vol = masterVolume * (entry.screenVol ?? 1.0);
+      audioEl.volume = vol;
+      audioEl.muted = vol === 0;
+    };
+    volRange.oninput = (e) => {
+      e.stopPropagation();
+      const val = parseInt(volRange.value, 10) / 100;
+      entry.screenVol = Number.isFinite(val) ? val : 1.0;
+      volIcon.textContent = entry.screenVol === 0 ? "🔇" : "🔊";
+      entry.applyVol();
+      unlockAllAudio();
     };
     entry.applyVol();
     if (typeof applySpeakerDeviceToAudioEl === "function") applySpeakerDeviceToAudioEl(audioEl);
@@ -1783,11 +1943,21 @@ function syncLocalMediaUI() {
 
   els.btnMic.classList.toggle("is-active", micOn);
   els.btnMic.classList.toggle("is-muted", !micOn);
+  const btnMicQuick = document.getElementById("btnMicQuick");
+  if (btnMicQuick) {
+    btnMicQuick.classList.toggle("is-active", micOn);
+    btnMicQuick.classList.toggle("is-muted", !micOn);
+  }
   els.btnMicLabel.textContent = micOn ? "Silenciar mic" : "Activar mic";
   els.localMicIcon.textContent = micOn ? "🎙️" : "🔇";
 
   els.btnCam.classList.toggle("is-active", camOn);
   els.btnCam.classList.toggle("is-muted", !camOn);
+  const btnCamQuick = document.getElementById("btnCamQuick");
+  if (btnCamQuick) {
+    btnCamQuick.classList.toggle("is-active", camOn);
+    btnCamQuick.classList.toggle("is-muted", !camOn);
+  }
   els.btnCamLabel.textContent = camOn ? "Apagar cámara" : "Encender cámara";
   els.localAvatar.classList.toggle("hidden", camOn);
   els.localAvatarCircle.textContent = initials(guestNameValue);
@@ -1887,9 +2057,22 @@ async function startCam() {
 
 function startMicMeter(stream) {
   if (!stream.getAudioTracks().length) return;
+  try { micMonitorTrack?.stop(); } catch (_) { }
+  micMonitorTrack = null;
+  mutedSpeakStreak = 0;
   try {
+    const rawAudio = stream.getAudioTracks()[0];
+    if (rawAudio && typeof rawAudio.clone === "function") {
+      try {
+        micMonitorTrack = rawAudio.clone();
+        micMonitorTrack.enabled = true;
+      } catch (_) {
+        micMonitorTrack = null;
+      }
+    }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = ctx.createMediaStreamSource(stream);
+    const meterStream = micMonitorTrack ? new MediaStream([micMonitorTrack]) : stream;
+    const src = ctx.createMediaStreamSource(meterStream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     src.connect(analyser);
@@ -1897,14 +2080,6 @@ function startMicMeter(stream) {
     const tick = () => {
       if (!localStream) return;
       const t = localStream.getAudioTracks()[0];
-      if (!t || !t.enabled) {
-        els.localMicBar.style.width = "0%";
-        if (els.cfgMicMeterBar) els.cfgMicMeterBar.style.width = "0%";
-        if (els.prejoinMicBar) els.prejoinMicBar.style.width = "0%";
-        els.localCard?.classList.remove("speaking");
-        requestAnimationFrame(tick);
-        return;
-      }
       analyser.getByteTimeDomainData(data);
       let peak = 0;
       for (let i = 0; i < data.length; i++) {
@@ -1912,9 +2087,32 @@ function startMicMeter(stream) {
         if (v > peak) peak = v;
       }
       const pct = Math.min(100, Math.round(peak * 220));
+      if (!t || !t.enabled) {
+        els.localMicBar.style.width = "0%";
+        if (els.cfgMicMeterBar) els.cfgMicMeterBar.style.width = "0%";
+        if (els.prejoinMicBar) els.prejoinMicBar.style.width = "0%";
+        els.localCard?.classList.remove("speaking");
+        if (t && !t.enabled && micMonitorTrack?.readyState === "live" && micMonitorTrack.enabled) {
+          if (pct > 18) {
+            mutedSpeakStreak++;
+            const now = Date.now();
+            if (mutedSpeakStreak >= 6 && now - lastMutedSpeakNoticeAt > 14000) {
+              lastMutedSpeakNoticeAt = now;
+              mutedSpeakStreak = 0;
+              showToast("🎙️ Tu micrófono está silenciado — pulsa M o Activar mic para hablar");
+            }
+          } else {
+            mutedSpeakStreak = 0;
+          }
+        }
+        requestAnimationFrame(tick);
+        return;
+      }
+      mutedSpeakStreak = 0;
       els.localMicBar.style.width = `${pct}%`;
       if (els.cfgMicMeterBar) els.cfgMicMeterBar.style.width = `${pct}%`;
       if (els.prejoinMicBar) els.prejoinMicBar.style.width = `${pct}%`;
+      if (pct > 12) lastLocalSpeakingAt = Date.now();
       els.localCard?.classList.toggle("speaking", pct > 12);
       requestAnimationFrame(tick);
     };
@@ -1925,6 +2123,11 @@ function startMicMeter(stream) {
 els.btnMic.onclick = async () => {
   try {
     const aTrack = localStream ? localStream.getAudioTracks()[0] : null;
+    const tryingEnable = !aTrack || !aTrack.enabled;
+    if (tryingEnable && typeof canGuestUnmuteMic === "function" && !canGuestUnmuteMic()) {
+      showToast("✋ 'Dar la palabra' está activo: levanta la mano y espera permiso para hablar", true);
+      return;
+    }
     if (!aTrack) {
       await startMic();
     } else {
@@ -2746,6 +2949,7 @@ function syncRaisedHandsUI() {
       entry.btnModLowerHand.style.display = (up && canGuestModerate()) ? "inline-flex" : "none";
     }
   }
+  if (typeof renderGuestHandQueueBanner === "function") renderGuestHandQueueBanner(ordered);
   syncLocalMediaUI();
 }
 
@@ -2761,6 +2965,7 @@ els.btnRaiseHand.onclick = () => {
 const wbBgCtx = els.wbBgCanvas.getContext("2d");
 const wbDrawCtx = els.wbDrawCanvas.getContext("2d");
 const wbCursorCtx = els.wbCursorCanvas.getContext("2d");
+let wbZoom = 1, wbViewX = 0, wbViewY = 0, wbPanning = false, wbPanDragStart = null, wbRenderRaf = 0;
 
 function setWhiteboardToolsCollapsed(collapsed) {
   wbToolsCollapsed = Boolean(collapsed);
@@ -2796,25 +3001,46 @@ function ensureWbPageSlot(idx) {
   if (target + 1 > wbPageCount) wbPageCount = target + 1;
 }
 
+function applyWbCtxCamera(ctx) {
+  ctx.setTransform(wbZoom, 0, 0, wbZoom, wbViewX * WB_WIDTH, wbViewY * WB_HEIGHT);
+}
+function drawWbOpOnDrawCanvas(op) {
+  wbDrawCtx.save(); applyWbCtxCamera(wbDrawCtx); drawWhiteboardOpOnCtx(wbDrawCtx, op); wbDrawCtx.restore();
+}
+function wbWorldToScreenPct(wx, wy) {
+  return { leftPct: (wx * wbZoom + wbViewX) * 100, topPct: (wy * wbZoom + wbViewY) * 100 };
+}
+
 function renderWhiteboardBg() {
   const w = WB_WIDTH, h = WB_HEIGHT, dark = wbBgMode === "dark";
+  wbBgCtx.save();
+  wbBgCtx.setTransform(1, 0, 0, 1, 0, 0);
   wbBgCtx.fillStyle = dark ? "#0f172a" : "#f8fafc";
   wbBgCtx.fillRect(0, 0, w, h);
+  const offX = wbViewX * w, offY = wbViewY * h;
   if (wbBgMode === "grid" || wbBgMode === "dark") {
+    let step = 40 * wbZoom;
+    while (step < 18) step *= 2;
+    const startX = ((offX % step) + step) % step, startY = ((offY % step) + step) % step;
     wbBgCtx.strokeStyle = dark ? "rgba(148, 163, 184, 0.14)" : "#e2e8f0";
     wbBgCtx.lineWidth = 1;
     wbBgCtx.beginPath();
-    for (let x = 40; x < w; x += 40) { wbBgCtx.moveTo(x, 0); wbBgCtx.lineTo(x, h); }
-    for (let y = 40; y < h; y += 40) { wbBgCtx.moveTo(0, y); wbBgCtx.lineTo(w, y); }
+    for (let x = startX; x < w; x += step) { wbBgCtx.moveTo(x, 0); wbBgCtx.lineTo(x, h); }
+    for (let y = startY; y < h; y += step) { wbBgCtx.moveTo(0, y); wbBgCtx.lineTo(w, y); }
     wbBgCtx.stroke();
   } else if (wbBgMode === "dots") {
+    let step = 32 * wbZoom;
+    while (step < 16) step *= 2;
+    const startX = ((offX % step) + step) % step, startY = ((offY % step) + step) % step;
+    const r = Math.max(1.1, Math.min(2.6, 1.8 * wbZoom));
     wbBgCtx.fillStyle = "#cbd5e1";
-    for (let x = 28; x < w; x += 32) {
-      for (let y = 28; y < h; y += 32) {
-        wbBgCtx.beginPath(); wbBgCtx.arc(x, y, 1.8, 0, Math.PI * 2); wbBgCtx.fill();
+    for (let x = startX; x < w; x += step) {
+      for (let y = startY; y < h; y += step) {
+        wbBgCtx.beginPath(); wbBgCtx.arc(x, y, r, 0, Math.PI * 2); wbBgCtx.fill();
       }
     }
   }
+  wbBgCtx.restore();
 }
 
 function drawWbArrowHead(ctx, x1, y1, x2, y2, size) {
@@ -2854,6 +3080,39 @@ function drawWhiteboardOpOnCtx(ctx, op) {
   } else if (op.action === "rect") {
     ctx.strokeStyle = color; ctx.lineWidth = width;
     ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+  } else if (op.action === "rrect") {
+    const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.max(8, Math.abs(x2 - x1)), rh = Math.max(8, Math.abs(y2 - y1));
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, Math.min(18, Math.min(rw, rh) * 0.22));
+    else ctx.rect(rx, ry, rw, rh);
+    ctx.stroke();
+  } else if (op.action === "diamond") {
+    const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.max(12, Math.abs(x2 - x1)), rh = Math.max(12, Math.abs(y2 - y1));
+    const cx = rx + rw / 2, cy = ry + rh / 2;
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+    ctx.moveTo(cx, ry); ctx.lineTo(rx + rw, cy); ctx.lineTo(cx, ry + rh); ctx.lineTo(rx, cy); ctx.closePath(); ctx.stroke();
+  } else if (op.action === "sticky") {
+    const rx = Math.min(x1, x2), ry = Math.min(y1, y2), rw = Math.max(110, Math.abs(x2 - x1)), rh = Math.max(90, Math.abs(y2 - y1));
+    ctx.shadowColor = "rgba(2, 6, 23, 0.28)"; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
+    ctx.fillStyle = op.color || "#fef08a";
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, 10);
+    else ctx.rect(rx, ry, rw, rh);
+    ctx.fill();
+    ctx.shadowColor = "transparent"; ctx.strokeStyle = "rgba(15, 23, 42, 0.18)"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "rgba(15, 23, 42, 0.10)"; ctx.beginPath();
+    ctx.moveTo(rx + rw - 16, ry + rh); ctx.lineTo(rx + rw, ry + rh - 16); ctx.lineTo(rx + rw - 16, ry + rh - 16); ctx.closePath(); ctx.fill();
+    const txt = String(op.text || "").trim();
+    if (txt) {
+      const fSize = Math.max(13, Math.min(20, Math.round(rh * 0.13))), lineH = Math.round(fSize * 1.25);
+      ctx.fillStyle = "#0f172a"; ctx.font = `600 ${fSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+      ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.save(); ctx.beginPath();
+      ctx.rect(rx + 8, ry + 8, Math.max(10, rw - 16), Math.max(10, rh - 16)); ctx.clip();
+      const lines = typeof wrapWbTableCellLines === "function" ? wrapWbTableCellLines(ctx, txt, Math.max(20, rw - 20)) : [txt];
+      let ty = ry + 12;
+      for (const ln of lines) { if (ty + fSize > ry + rh - 8) break; ctx.fillText(ln, rx + 10, ty); ty += lineH; }
+      ctx.restore();
+    }
   } else if (op.action === "circle") {
     ctx.strokeStyle = color; ctx.lineWidth = width;
     ctx.beginPath();
@@ -2865,6 +3124,8 @@ function drawWhiteboardOpOnCtx(ctx, op) {
     ctx.font = `600 ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.textBaseline = "top";
     ctx.fillText(op.text, x1, y1);
+  } else if (op.action === "table") {
+    drawWhiteboardTableOp(ctx, op);
   } else if (op.action === "image" && op.data) {
     let img = wbImageCache.get(op.data);
     if (!img) {
@@ -2879,32 +3140,80 @@ function drawWhiteboardOpOnCtx(ctx, op) {
 }
 
 function renderWhiteboardDraw() {
+  wbDrawCtx.save();
+  wbDrawCtx.setTransform(1, 0, 0, 1, 0, 0);
   wbDrawCtx.clearRect(0, 0, WB_WIDTH, WB_HEIGHT);
   ensureWbPageSlot(wbPageIdx);
+  applyWbCtxCamera(wbDrawCtx);
   for (const op of (wbPagesOps[wbPageIdx] || [])) drawWhiteboardOpOnCtx(wbDrawCtx, op);
+  wbDrawCtx.restore();
 }
 
 function renderWhiteboardOverlay() {
+  wbCursorCtx.save();
+  wbCursorCtx.setTransform(1, 0, 0, 1, 0, 0);
   wbCursorCtx.clearRect(0, 0, WB_WIDTH, WB_HEIGHT);
-  if (wbDrawing && wbStartPt && wbPreviewPt && ["line", "arrow", "rect", "circle"].includes(wbTool)) {
-    wbCursorCtx.save(); wbCursorCtx.setLineDash([7, 5]);
-    drawWhiteboardOpOnCtx(wbCursorCtx, {
+  if (wbDrawing && wbStartPt && wbPreviewPt && ["line", "arrow", "rect", "rrect", "diamond", "circle", "table", "sticky"].includes(wbTool)) {
+    wbCursorCtx.save();
+    applyWbCtxCamera(wbCursorCtx);
+    wbCursorCtx.setLineDash([7 / wbZoom, 5 / wbZoom]);
+    const previewOp = {
       action: wbTool, x: wbStartPt.x, y: wbStartPt.y, x2: wbPreviewPt.x, y2: wbPreviewPt.y,
-      color: wbColor, width: parseFloat(els.wbSize?.value) || 5,
-    });
+      color: wbTool === "sticky" ? wbStickyColor : wbColor, width: parseFloat(els.wbSize?.value) || 5,
+    };
+    if (wbTool === "table") {
+      const cfg = getWbTableConfig();
+      previewOp.data = JSON.stringify({ rows: cfg.rows, cols: cfg.cols, header: cfg.header, cells: [] });
+    }
+    drawWhiteboardOpOnCtx(wbCursorCtx, previewOp);
+    wbCursorCtx.restore();
+  }
+  if (wbSelectedOpId) {
+    const selBounds = getWbGroupBounds(wbPageIdx, wbSelectedOpId);
+    if (selBounds) {
+      const sx1 = (selBounds.x * wbZoom + wbViewX) * WB_WIDTH, sy1 = (selBounds.y * wbZoom + wbViewY) * WB_HEIGHT;
+      const sw = (selBounds.x2 - selBounds.x) * wbZoom * WB_WIDTH, sh = (selBounds.y2 - selBounds.y) * wbZoom * WB_HEIGHT;
+      wbCursorCtx.save(); wbCursorCtx.strokeStyle = "#3b82f6"; wbCursorCtx.lineWidth = 2; wbCursorCtx.setLineDash([5, 4]);
+      wbCursorCtx.strokeRect(sx1 - 3, sy1 - 3, sw + 6, sh + 6); wbCursorCtx.setLineDash([]);
+      if (selBounds.resizable) {
+        wbCursorCtx.fillStyle = "#3b82f6"; wbCursorCtx.strokeStyle = "#ffffff"; wbCursorCtx.lineWidth = 1.5;
+        wbCursorCtx.fillRect(sx1 + sw - 4, sy1 + sh - 4, 11, 11); wbCursorCtx.strokeRect(sx1 + sw - 4, sy1 + sh - 4, 11, 11);
+      }
+      wbCursorCtx.restore();
+    }
+  }
+  const nowLaser = Date.now();
+  for (const [lid, pts] of wbLaserTrails.entries()) {
+    const fresh = pts.filter((p) => nowLaser - p.ts < 1450);
+    if (fresh.length === 0) { wbLaserTrails.delete(lid); continue; }
+    wbLaserTrails.set(lid, fresh);
+    wbCursorCtx.save(); applyWbCtxCamera(wbCursorCtx); wbCursorCtx.lineCap = "round";
+    for (let i = 1; i < fresh.length; i++) {
+      const prev = fresh[i - 1], cur = fresh[i];
+      if (Math.hypot(cur.x - prev.x, cur.y - prev.y) > 0.25) continue;
+      const life = Math.max(0, 1 - (nowLaser - cur.ts) / 1450);
+      wbCursorCtx.strokeStyle = cur.color || "#ef4444"; wbCursorCtx.globalAlpha = life * 0.9;
+      wbCursorCtx.lineWidth = (5 * life + 2) / wbZoom; wbCursorCtx.beginPath();
+      wbCursorCtx.moveTo(prev.x * WB_WIDTH, prev.y * WB_HEIGHT); wbCursorCtx.lineTo(cur.x * WB_WIDTH, cur.y * WB_HEIGHT); wbCursorCtx.stroke();
+    }
+    const head = fresh[fresh.length - 1];
+    wbCursorCtx.globalAlpha = Math.max(0.15, 1 - (nowLaser - head.ts) / 1450); wbCursorCtx.fillStyle = "#ffffff";
+    wbCursorCtx.shadowColor = head.color || "#ef4444"; wbCursorCtx.shadowBlur = 12;
+    wbCursorCtx.beginPath(); wbCursorCtx.arc(head.x * WB_WIDTH, head.y * WB_HEIGHT, 6 / wbZoom, 0, Math.PI * 2); wbCursorCtx.fill();
     wbCursorCtx.restore();
   }
   const now = Date.now();
   for (const [peerId, cur] of wbCursors.entries()) {
     if (now - cur.ts > 3400) { wbCursors.delete(peerId); continue; }
-    const cx = cur.x * WB_WIDTH, cy = cur.y * WB_HEIGHT;
+    const cx = (cur.x * wbZoom + wbViewX) * WB_WIDTH, cy = (cur.y * wbZoom + wbViewY) * WB_HEIGHT;
+    if (cx < -60 || cy < -60 || cx > WB_WIDTH + 60 || cy > WB_HEIGHT + 60) continue;
     wbCursorCtx.save();
     wbCursorCtx.fillStyle = cur.color; wbCursorCtx.strokeStyle = "#fff"; wbCursorCtx.lineWidth = 2;
     wbCursorCtx.beginPath(); wbCursorCtx.arc(cx, cy, 5.5, 0, Math.PI * 2); wbCursorCtx.fill(); wbCursorCtx.stroke();
     const label = cur.name || "Participante";
     wbCursorCtx.font = "600 13px system-ui, sans-serif";
     const tw = wbCursorCtx.measureText(label).width;
-    const px = Math.min(WB_WIDTH - tw - 16, cx + 10), py = Math.max(6, cy + 10);
+    const px = Math.min(WB_WIDTH - tw - 16, Math.max(6, cx + 10)), py = Math.max(6, Math.min(WB_HEIGHT - 28, cy + 10));
     wbCursorCtx.fillStyle = "rgba(15, 23, 42, 0.86)";
     wbCursorCtx.beginPath();
     wbCursorCtx.roundRect?.(px, py, tw + 12, 22, 6);
@@ -2914,10 +3223,11 @@ function renderWhiteboardOverlay() {
     wbCursorCtx.fillText(label, px + 6, py + 11);
     wbCursorCtx.restore();
   }
+  wbCursorCtx.restore();
 }
 setInterval(() => {
-  if (wbCursors.size > 0 && els.whiteboardCard.style.display !== "none") renderWhiteboardOverlay();
-}, 500);
+  if ((wbCursors.size > 0 || wbLaserTrails.size > 0) && els.whiteboardCard.style.display !== "none") renderWhiteboardOverlay();
+}, 90);
 
 function syncWhiteboardPagesUI() {
   if (els.wbPageLabel) els.wbPageLabel.textContent = `${wbPageIdx + 1} / ${wbPageCount}`;
@@ -2952,10 +3262,15 @@ function syncWhiteboardLockUI() {
       ? "Modo lectura · Solo el anfitrión puede editar"
       : "Pizarra colaborativa · Ctrl+Z deshacer · Ctrl+V pegar imagen";
   }
-  document.querySelectorAll(".wb-tool, .wb-color").forEach((b) => { b.disabled = !canEdit; });
-  [els.wbSize, els.wbBg, els.btnWbImage, els.btnWbUndo, els.btnWbRedo, els.btnWbClear, els.btnWbAddPage].forEach((el) => {
+  document.querySelectorAll(".wb-tool, .wb-color").forEach((b) => {
+    b.disabled = !canEdit && b.dataset.wbTool !== "pan";
+  });
+  [els.wbSize, els.wbBg, els.btnWbImage, els.btnWbUndo, els.btnWbRedo, els.btnWbClear, els.btnWbAddPage,
+    document.getElementById("wbTableRows"), document.getElementById("wbTableCols"), document.getElementById("wbTableHeader")
+  ].forEach((el) => {
     if (el) el.disabled = !canEdit;
   });
+  if (!canEdit && typeof closeWbCellEditor === "function") closeWbCellEditor(false);
   syncWhiteboardPagesUI();
 }
 
@@ -2985,6 +3300,8 @@ function setWhiteboardVisible(visible, broadcast = false) {
   els.btnWhiteboard.classList.toggle("is-sharing", visible);
   if (!visible && pinnedCardEl === els.whiteboardCard) pinnedCardEl = null;
   if (!visible && els.wbTextInput) els.wbTextInput.style.display = "none";
+  if (!visible && typeof closeWbCellEditor === "function") closeWbCellEditor(false);
+  if (!visible && typeof resetWbViewport === "function") resetWbViewport();
   refreshStageLayout();
   syncWhiteboardLockUI();
   if (broadcast) sendWhiteboardOp({ action: visible ? "open" : "close" });
@@ -2995,6 +3312,52 @@ function handleIncomingWhiteboard(cm) {
   if (!op) return;
   if (op.action === "open" || op.action === "close" || op.action === "lock" || op.action === "clear") {
     sendControl({ type: "client-log", from: selfId, text: `WB recibido: ${op.action}` });
+  }
+  if (op.action === "laser") {
+    const lid = cm.from || "peer";
+    const arr = wbLaserTrails.get(lid) || [];
+    arr.push({ x: op.x || 0, y: op.y || 0, color: op.color || "#ef4444", ts: Date.now() });
+    if (arr.length > 48) arr.shift();
+    wbLaserTrails.set(lid, arr);
+    renderWhiteboardOverlay();
+    return;
+  }
+  if (op.action === "viewport") {
+    if (cm.from !== selfId && appSettings.followPresenter && !wbPanning && !wbDrawing) {
+      wbApplyingFollowViewport = true;
+      try {
+        if (typeof op.page === "number" && op.page >= 0 && op.page < 20 && op.page !== wbPageIdx) {
+          wbPageIdx = op.page; ensureWbPageSlot(wbPageIdx); syncWhiteboardPagesUI();
+        }
+        wbZoom = Math.max(0.4, Math.min(4.0, Number(op.x2) || 1));
+        wbViewX = Number(op.x) || 0; wbViewY = Number(op.y) || 0;
+        scheduleWbViewportRender();
+      } finally { wbApplyingFollowViewport = false; }
+    }
+    return;
+  }
+  if (op.action === "delete") {
+    const p = op.page || 0; ensureWbPageSlot(p);
+    if (op.id) {
+      wbPagesOps[p] = wbPagesOps[p].filter((h) => h.id !== op.id);
+      if (wbSelectedOpId === op.id) wbSelectedOpId = "";
+    }
+    if (p === wbPageIdx) { renderWhiteboardDraw(); renderWhiteboardOverlay(); }
+    return;
+  }
+  if (op.action === "sticky-text") {
+    const p = op.page || 0; ensureWbPageSlot(p);
+    for (let i = wbPagesOps[p].length - 1; i >= 0; i--) {
+      if (wbPagesOps[p][i].action === "sticky" && wbPagesOps[p][i].id === op.id) { wbPagesOps[p][i].text = op.text || ""; break; }
+    }
+    if (p === wbPageIdx) renderWhiteboardDraw();
+    return;
+  }
+  if (op.action === "transform") {
+    const p = op.page || 0; ensureWbPageSlot(p);
+    applyWbTransformOp(p, op);
+    if (p === wbPageIdx) { renderWhiteboardDraw(); renderWhiteboardOverlay(); }
+    return;
   }
   if (op.action === "cursor") {
     if (cm.from && cm.from !== selfId) {
@@ -3021,54 +3384,463 @@ function handleIncomingWhiteboard(cm) {
     return;
   }
   if (op.action === "page") {
+    if (typeof closeWbCellEditor === "function") closeWbCellEditor(false);
     if (typeof op.pages === "number" && op.pages >= 1) wbPageCount = Math.max(wbPageCount, Math.min(20, op.pages));
     wbPageIdx = Math.max(0, Math.min(19, op.page || 0));
     ensureWbPageSlot(wbPageIdx); syncWhiteboardPagesUI(); renderWhiteboardDraw();
     return;
   }
   if (op.action === "clear") {
+    if (typeof closeWbCellEditor === "function") closeWbCellEditor(false);
     const p = op.page || 0; ensureWbPageSlot(p); wbPagesOps[p] = [];
     if (p === wbPageIdx) renderWhiteboardDraw();
     return;
   }
   if (op.action === "undo") {
+    if (typeof closeWbCellEditor === "function") closeWbCellEditor(false);
     const p = op.page || 0; ensureWbPageSlot(p);
     wbPagesOps[p] = op.id ? wbPagesOps[p].filter((h) => h.id !== op.id) : (wbPagesOps[p].pop(), wbPagesOps[p]);
     if (p === wbPageIdx) renderWhiteboardDraw();
+    return;
+  }
+  if (op.action === "table-cell") {
+    if (els.whiteboardCard.style.display === "none") setWhiteboardVisible(true, false);
+    const p = op.page || 0;
+    if (applyWbTableCellOpToPage(p, op) && p === wbPageIdx) renderWhiteboardDraw();
     return;
   }
   if (els.whiteboardCard.style.display === "none") setWhiteboardVisible(true, false);
   const p = op.page || 0;
   ensureWbPageSlot(p);
   wbPagesOps[p].push(op);
-  if (p === wbPageIdx) drawWhiteboardOpOnCtx(wbDrawCtx, op);
+  if (p === wbPageIdx) drawWbOpOnDrawCanvas(op);
   syncWhiteboardPagesUI();
 }
 
 function wbPoint(ev) {
   const rect = els.wbCursorCanvas.getBoundingClientRect();
-  return {
-    x: Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)),
-    y: Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height)),
-  };
+  const sx = (ev.clientX - rect.left) / Math.max(1, rect.width);
+  const sy = (ev.clientY - rect.top) / Math.max(1, rect.height);
+  return { x: (sx - wbViewX) / wbZoom, y: (sy - wbViewY) / wbZoom };
 }
 function selectWhiteboardTool(tool) {
   wbTool = tool || "pen";
   document.querySelectorAll(".wb-tool").forEach((b) => b.classList.toggle("active", b.dataset.wbTool === wbTool));
+  if (els.whiteboardCard) els.whiteboardCard.classList.toggle("is-pan-tool", wbTool === "pan");
   if (els.wbTextInput && wbTool !== "text") els.wbTextInput.style.display = "none";
+  document.getElementById("wbTableConfigBar")?.classList.toggle("hidden", wbTool !== "table");
+  document.getElementById("wbStickyColorBar")?.classList.toggle("hidden", wbTool !== "sticky");
+  if (wbTool !== "select" && wbSelectedOpId) { wbSelectedOpId = ""; renderWhiteboardOverlay(); }
+  if (wbTool !== "table" && wbTool !== "text" && wbTool !== "sticky" && typeof closeWbCellEditor === "function") {
+    closeWbCellEditor(true);
+  }
+}
+
+// --- Whiteboard Zoom & Pan (Infinite World Camera) ---
+const wbCanvasWrapEl = document.getElementById("wbCanvasWrap");
+const btnWbZoomInEl = document.getElementById("btnWbZoomIn");
+const btnWbZoomOutEl = document.getElementById("btnWbZoomOut");
+const btnWbZoomResetEl = document.getElementById("btnWbZoomReset");
+
+function syncWbZoomControls() {
+  if (btnWbZoomResetEl) btnWbZoomResetEl.textContent = `${Math.round(wbZoom * 100)}%`;
+  if (btnWbZoomOutEl) btnWbZoomOutEl.disabled = wbZoom <= 0.4;
+  if (btnWbZoomInEl) btnWbZoomInEl.disabled = wbZoom >= 4.0;
+}
+function broadcastWbViewportIfPresenter() {
+  if (wbApplyingFollowViewport || !canEditWhiteboard()) return;
+  if (!els.whiteboardCard || els.whiteboardCard.style.display === "none") return;
+  const now = Date.now();
+  if (now - wbLastViewportSentAt < 120) return;
+  wbLastViewportSentAt = now;
+  sendWhiteboardOp({ action: "viewport", x: wbViewX, y: wbViewY, x2: wbZoom, page: wbPageIdx });
+}
+function scheduleWbViewportRender() {
+  syncWbZoomControls();
+  broadcastWbViewportIfPresenter();
+  if (wbRenderRaf) return;
+  wbRenderRaf = requestAnimationFrame(() => {
+    wbRenderRaf = 0;
+    renderWhiteboardBg(); renderWhiteboardDraw(); renderWhiteboardOverlay();
+  });
+}
+function setWbZoom(nextZoom, clientX = null, clientY = null) {
+  if (typeof closeWbCellEditor === "function" && wbActiveCellEdit) closeWbCellEditor(true);
+  if (els.wbTextInput && els.wbTextInput.style.display !== "none") els.wbTextInput.style.display = "none";
+  const clamped = Math.max(0.4, Math.min(4.0, Math.round(nextZoom * 100) / 100));
+  if (wbCanvasWrapEl) {
+    const rect = wbCanvasWrapEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const anchorX = clientX !== null ? (clientX - rect.left) / rect.width : 0.5;
+      const anchorY = clientY !== null ? (clientY - rect.top) / rect.height : 0.5;
+      const worldX = (anchorX - wbViewX) / wbZoom, worldY = (anchorY - wbViewY) / wbZoom;
+      wbZoom = clamped;
+      wbViewX = anchorX - worldX * wbZoom; wbViewY = anchorY - worldY * wbZoom;
+      scheduleWbViewportRender();
+      return;
+    }
+  }
+  wbZoom = clamped; scheduleWbViewportRender();
+}
+function resetWbViewport() {
+  if (typeof closeWbCellEditor === "function" && wbActiveCellEdit) closeWbCellEditor(true);
+  if (els.wbTextInput && els.wbTextInput.style.display !== "none") els.wbTextInput.style.display = "none";
+  wbZoom = 1; wbViewX = 0; wbViewY = 0; syncWbZoomControls();
+  renderWhiteboardBg(); renderWhiteboardDraw(); renderWhiteboardOverlay();
+}
+btnWbZoomOutEl?.addEventListener("click", (e) => { e.stopPropagation(); setWbZoom(wbZoom - 0.25); });
+btnWbZoomInEl?.addEventListener("click", (e) => { e.stopPropagation(); setWbZoom(wbZoom + 0.25); });
+btnWbZoomResetEl?.addEventListener("click", (e) => { e.stopPropagation(); resetWbViewport(); });
+wbCanvasWrapEl?.addEventListener("wheel", (e) => {
+  e.preventDefault(); e.stopPropagation();
+  const factor = e.deltaY < 0 ? 1.15 : (1 / 1.15);
+  setWbZoom(wbZoom * factor, e.clientX, e.clientY);
+}, { passive: false });
+els.wbCursorCanvas.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
+syncWbZoomControls();
+
+// --- Editable Whiteboard Tables ---
+let wbActiveCellEdit = null;
+const wbCellEditorEl = document.getElementById("wbCellEditor");
+
+function clampWbInt(v, min, max, fallback) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function getWbTableConfig() {
+  return {
+    rows: clampWbInt(document.getElementById("wbTableRows")?.value, 1, 12, 3),
+    cols: clampWbInt(document.getElementById("wbTableCols")?.value, 1, 10, 3),
+    header: document.getElementById("wbTableHeader")?.checked !== false,
+  };
+}
+
+function parseWbTableData(raw) {
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : (raw || {});
+    const rows = clampWbInt(parsed.rows, 1, 12, 3);
+    const cols = clampWbInt(parsed.cols, 1, 10, 3);
+    const header = parsed.header !== false;
+    const cells = Array.from({ length: rows }, (_, r) => {
+      const srcRow = Array.isArray(parsed.cells?.[r]) ? parsed.cells[r] : [];
+      return Array.from({ length: cols }, (_, c) => String(srcRow[c] ?? ""));
+    });
+    return { rows, cols, header, cells };
+  } catch (_) {
+    return { rows: 3, cols: 3, header: true, cells: Array.from({ length: 3 }, () => ["", "", ""]) };
+  }
+}
+
+function getWbTableRectPx(op) {
+  const x1 = (op.x || 0) * WB_WIDTH, y1 = (op.y || 0) * WB_HEIGHT;
+  const x2 = (op.x2 ?? op.x ?? 0) * WB_WIDTH, y2 = (op.y2 ?? op.y ?? 0) * WB_HEIGHT;
+  return { rx: Math.min(x1, x2), ry: Math.min(y1, y2), rw: Math.max(120, Math.abs(x2 - x1)), rh: Math.max(72, Math.abs(y2 - y1)) };
+}
+
+function hexToRgbaWb(hex, alpha) {
+  const clean = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(37, 99, 235, ${alpha})`;
+  return `rgba(${parseInt(clean.slice(0, 2), 16)}, ${parseInt(clean.slice(2, 4), 16)}, ${parseInt(clean.slice(4, 6), 16)}, ${alpha})`;
+}
+
+function wrapWbTableCellLines(ctx, text, maxW) {
+  const paragraphs = String(text || "").split(/\r?\n/);
+  const out = [];
+  for (const para of paragraphs) {
+    if (!para) { out.push(""); continue; }
+    let line = "";
+    for (const w of para.split(/\s+/)) {
+      const cand = line ? `${line} ${w}` : w;
+      if (ctx.measureText(cand).width <= maxW) {
+        line = cand;
+      } else {
+        if (line) out.push(line);
+        if (ctx.measureText(w).width <= maxW) {
+          line = w;
+        } else {
+          let chunk = "";
+          for (const ch of w) {
+            if (ctx.measureText(chunk + ch).width > maxW && chunk) { out.push(chunk); chunk = ch; }
+            else { chunk += ch; }
+          }
+          line = chunk;
+        }
+      }
+    }
+    if (line) out.push(line);
+  }
+  return out;
+}
+
+function drawWhiteboardTableOp(ctx, op) {
+  const tbl = parseWbTableData(op.data);
+  const { rx, ry, rw, rh } = getWbTableRectPx(op);
+  const cellW = rw / tbl.cols, cellH = rh / tbl.rows;
+  const strokeColor = op.color || "#0f172a";
+  const isLightInk = strokeColor.toLowerCase() === "#ffffff";
+  ctx.save();
+  ctx.fillStyle = isLightInk ? "rgba(15, 23, 42, 0.90)" : "rgba(255, 255, 255, 0.94)";
+  ctx.fillRect(rx, ry, rw, rh);
+  if (tbl.header) {
+    ctx.fillStyle = isLightInk ? "rgba(59, 130, 246, 0.28)" : hexToRgbaWb(strokeColor, 0.14);
+    ctx.fillRect(rx, ry, rw, cellH);
+  }
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = Math.max(1.5, Math.min(4, (op.width || 4) * 0.45));
+  ctx.strokeRect(rx, ry, rw, rh);
+  ctx.beginPath();
+  for (let c = 1; c < tbl.cols; c++) { ctx.moveTo(rx + c * cellW, ry); ctx.lineTo(rx + c * cellW, ry + rh); }
+  for (let r = 1; r < tbl.rows; r++) { ctx.moveTo(rx, ry + r * cellH); ctx.lineTo(rx + rw, ry + r * cellH); }
+  ctx.stroke();
+
+  const fontSize = Math.max(12, Math.min(18, Math.round(cellH * 0.34)));
+  const lineH = Math.round(fontSize * 1.25);
+  ctx.fillStyle = isLightInk ? "#f8fafc" : "#0f172a";
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  for (let r = 0; r < tbl.rows; r++) {
+    ctx.font = `${tbl.header && r === 0 ? "700" : "500"} ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    for (let c = 0; c < tbl.cols; c++) {
+      const val = tbl.cells[r]?.[c] || "";
+      if (!val) continue;
+      const cx = rx + c * cellW, cy = ry + r * cellH;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx + 2, cy + 2, Math.max(4, cellW - 4), Math.max(4, cellH - 4));
+      ctx.clip();
+      const lines = wrapWbTableCellLines(ctx, val, Math.max(16, cellW - 16));
+      let ty = cy + Math.max(6, (cellH - lines.length * lineH) / 2);
+      for (const ln of lines) {
+        if (ty + fontSize > cy + cellH - 2) break;
+        ctx.fillText(ln, cx + 8, ty);
+        ty += lineH;
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function applyWbTableCellOpToPage(pageIdx, cellOp) {
+  ensureWbPageSlot(pageIdx);
+  const ops = wbPagesOps[pageIdx] || [];
+  let patch = null;
+  try { patch = JSON.parse(cellOp.data || "{}"); } catch (_) { return false; }
+  const r = Number(patch.row), c = Number(patch.col);
+  if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || c < 0) return false;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    if (ops[i].action === "table" && ops[i].id === cellOp.id) {
+      const tbl = parseWbTableData(ops[i].data);
+      if (r >= tbl.rows || c >= tbl.cols) return false;
+      tbl.cells[r][c] = String(patch.text ?? "");
+      ops[i].data = JSON.stringify(tbl);
+      return true;
+    }
+  }
+  return false;
+}
+
+function findWbTableHit(pt) {
+  ensureWbPageSlot(wbPageIdx);
+  const ops = wbPagesOps[wbPageIdx] || [];
+  const px = pt.x * WB_WIDTH, py = pt.y * WB_HEIGHT;
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const op = ops[i];
+    if (op.action !== "table") continue;
+    const { rx, ry, rw, rh } = getWbTableRectPx(op);
+    if (px >= rx && px <= rx + rw && py >= ry && py <= ry + rh) {
+      const tbl = parseWbTableData(op.data);
+      const cellW = rw / tbl.cols, cellH = rh / tbl.rows;
+      const col = Math.max(0, Math.min(tbl.cols - 1, Math.floor((px - rx) / cellW)));
+      const row = Math.max(0, Math.min(tbl.rows - 1, Math.floor((py - ry) / cellH)));
+      return { tableOp: op, tbl, row, col, rx, ry, rw, rh, cellW, cellH };
+    }
+  }
+  return null;
+}
+
+function closeWbCellEditor(commit = true) {
+  if (!wbCellEditorEl) return;
+  const active = wbActiveCellEdit;
+  wbActiveCellEdit = null;
+  wbCellEditorEl.style.display = "none";
+  if (!commit || !active || !canEditWhiteboard()) return;
+  const nextText = wbCellEditorEl.value.trimEnd();
+  if (nextText === active.prevText) return;
+  if (active.mode === "sticky") {
+    const ops = wbPagesOps[active.page] || [];
+    for (let i = ops.length - 1; i >= 0; i--) {
+      if (ops[i].action === "sticky" && ops[i].id === active.tableId) { ops[i].text = nextText; break; }
+    }
+    if (active.page === wbPageIdx) renderWhiteboardDraw();
+    sendWhiteboardOp({ action: "sticky-text", id: active.tableId, page: active.page, text: nextText });
+    return;
+  }
+  const cellOp = {
+    action: "table-cell", id: active.tableId, page: active.page,
+    data: JSON.stringify({ row: active.row, col: active.col, text: nextText }),
+  };
+  if (applyWbTableCellOpToPage(active.page, cellOp) && active.page === wbPageIdx) renderWhiteboardDraw();
+  sendWhiteboardOp(cellOp);
+}
+
+function openWbStickyEditor(stickyOp) {
+  if (!wbCellEditorEl || !stickyOp || !canEditWhiteboard()) return;
+  closeWbCellEditor(true);
+  const x1 = Math.min(stickyOp.x || 0, stickyOp.x2 ?? stickyOp.x ?? 0), y1 = Math.min(stickyOp.y || 0, stickyOp.y2 ?? stickyOp.y ?? 0);
+  const x2 = Math.max(stickyOp.x || 0, stickyOp.x2 ?? stickyOp.x ?? 0), y2 = Math.max(stickyOp.y || 0, stickyOp.y2 ?? stickyOp.y ?? 0);
+  const rw = Math.max(110 / WB_WIDTH, x2 - x1), rh = Math.max(90 / WB_HEIGHT, y2 - y1);
+  const screenPos = wbWorldToScreenPct(x1, y1);
+  const prevText = stickyOp.text || "";
+  wbActiveCellEdit = { mode: "sticky", tableId: stickyOp.id, page: wbPageIdx, prevText };
+  wbCellEditorEl.value = prevText;
+  wbCellEditorEl.style.left = `${Math.max(0, Math.min(86, screenPos.leftPct))}%`;
+  wbCellEditorEl.style.top = `${Math.max(0, Math.min(86, screenPos.topPct))}%`;
+  wbCellEditorEl.style.width = `${Math.max(10, rw * wbZoom * 100)}%`;
+  wbCellEditorEl.style.height = `${Math.max(10, rh * wbZoom * 100)}%`;
+  wbCellEditorEl.style.display = "block";
+  setTimeout(() => { wbCellEditorEl.focus(); wbCellEditorEl.select?.(); }, 10);
+}
+
+function findWbStickyHit(pt) {
+  ensureWbPageSlot(wbPageIdx);
+  const ops = wbPagesOps[wbPageIdx] || [];
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const op = ops[i];
+    if (op.action !== "sticky") continue;
+    const x1 = Math.min(op.x || 0, op.x2 ?? op.x ?? 0), y1 = Math.min(op.y || 0, op.y2 ?? op.y ?? 0);
+    const x2 = Math.max(x1 + 110 / WB_WIDTH, op.x2 ?? op.x ?? 0), y2 = Math.max(y1 + 90 / WB_HEIGHT, op.y2 ?? op.y ?? 0);
+    if (pt.x >= x1 && pt.x <= x2 && pt.y >= y1 && pt.y <= y2) return op;
+  }
+  return null;
+}
+
+function getWbGroupBounds(pageIdx, opId) {
+  const ops = wbPagesOps[pageIdx] || [], matches = ops.filter((o) => o.id === opId);
+  if (matches.length === 0) return null;
+  const first = matches[0];
+  if (matches.length === 1 && !["stroke", "highlighter", "eraser"].includes(first.action)) {
+    let x = Math.min(first.x || 0, first.x2 ?? first.x ?? 0), y = Math.min(first.y || 0, first.y2 ?? first.y ?? 0);
+    let x2 = Math.max(first.x || 0, first.x2 ?? first.x ?? 0), y2 = Math.max(first.y || 0, first.y2 ?? first.y ?? 0);
+    if (first.action === "text") {
+      const fSize = Math.max(18, Math.round((first.width || 5) * 4.4));
+      x2 = x + Math.max(0.08, ((first.text || "Texto").length * fSize * 0.56) / WB_WIDTH);
+      y2 = y + (fSize * 1.3) / WB_HEIGHT;
+    } else if (first.action === "table") {
+      const { rx, ry, rw, rh } = getWbTableRectPx(first);
+      x = rx / WB_WIDTH; y = ry / WB_HEIGHT; x2 = (rx + rw) / WB_WIDTH; y2 = (ry + rh) / WB_HEIGHT;
+    } else if (first.action === "sticky") {
+      x2 = Math.max(x + 110 / WB_WIDTH, x2); y2 = Math.max(y + 90 / WB_HEIGHT, y2);
+    }
+    return { x, y, x2, y2, op: first, resizable: first.action !== "text" };
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const m of matches) {
+    minX = Math.min(minX, m.x || 0, m.x2 ?? m.x ?? 0); minY = Math.min(minY, m.y || 0, m.y2 ?? m.y ?? 0);
+    maxX = Math.max(maxX, m.x || 0, m.x2 ?? m.x ?? 0); maxY = Math.max(maxY, m.y || 0, m.y2 ?? m.y ?? 0);
+  }
+  return { x: minX - 0.012, y: minY - 0.012, x2: maxX + 0.012, y2: maxY + 0.012, op: first, resizable: false };
+}
+
+function findWbElementHit(pt) {
+  ensureWbPageSlot(wbPageIdx);
+  if (wbSelectedOpId) {
+    const sel = getWbGroupBounds(wbPageIdx, wbSelectedOpId);
+    if (sel && sel.resizable && Math.abs((pt.x - sel.x2) * wbZoom * WB_WIDTH) <= 14 && Math.abs((pt.y - sel.y2) * wbZoom * WB_HEIGHT) <= 14) {
+      return { opId: wbSelectedOpId, bounds: sel, handle: "se" };
+    }
+  }
+  const ops = wbPagesOps[wbPageIdx] || [], seen = new Set();
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const id = ops[i].id;
+    if (!id || seen.has(id) || ops[i].action === "eraser") continue;
+    seen.add(id);
+    const b = getWbGroupBounds(wbPageIdx, id);
+    if (b && pt.x >= b.x - 0.01 && pt.x <= b.x2 + 0.01 && pt.y >= b.y - 0.01 && pt.y <= b.y2 + 0.01) {
+      return { opId: id, bounds: b, handle: "move" };
+    }
+  }
+  return null;
+}
+
+function applyWbTransformOp(pageIdx, op) {
+  const ops = wbPagesOps[pageIdx] || [];
+  let delta = null;
+  if (op.data) { try { delta = JSON.parse(op.data); } catch (_) { } }
+  const dx = Number(delta?.dx || 0), dy = Number(delta?.dy || 0);
+  for (const h of ops) {
+    if (h.id !== op.id) continue;
+    if (["stroke", "highlighter", "eraser"].includes(h.action)) { h.x += dx; h.y += dy; h.x2 += dx; h.y2 += dy; }
+    else if (h.action === "text") { h.x += dx; h.y += dy; }
+    else { h.x = op.x; h.y = op.y; h.x2 = op.x2; h.y2 = op.y2; }
+  }
+}
+
+function deleteSelectedWbElement() {
+  if (!wbSelectedOpId || !canEditWhiteboard()) return false;
+  const targetId = wbSelectedOpId; wbSelectedOpId = ""; ensureWbPageSlot(wbPageIdx);
+  const popped = [];
+  wbPagesOps[wbPageIdx] = wbPagesOps[wbPageIdx].filter((o) => (o.id === targetId ? (popped.push(o), false) : true));
+  if (popped.length > 0) wbRedoStacks[wbPageIdx].push(popped);
+  renderWhiteboardDraw(); renderWhiteboardOverlay();
+  sendWhiteboardOp({ action: "delete", id: targetId, page: wbPageIdx });
+  return true;
+}
+
+function openWbCellEditor(hit) {
+  if (!wbCellEditorEl || !hit || !canEditWhiteboard()) return;
+  closeWbCellEditor(true);
+  const { tableOp, tbl, row, col, rx, ry, cellW, cellH } = hit;
+  const prevText = tbl.cells[row]?.[col] || "";
+  const screenPos = wbWorldToScreenPct((rx + col * cellW) / WB_WIDTH, (ry + row * cellH) / WB_HEIGHT);
+  wbActiveCellEdit = { tableId: tableOp.id, page: wbPageIdx, row, col, rows: tbl.rows, cols: tbl.cols, prevText };
+  wbCellEditorEl.value = prevText;
+  wbCellEditorEl.style.left = `${Math.max(0, Math.min(92, screenPos.leftPct))}%`;
+  wbCellEditorEl.style.top = `${Math.max(0, Math.min(92, screenPos.topPct))}%`;
+  wbCellEditorEl.style.width = `${Math.max(8, ((cellW * wbZoom) / WB_WIDTH) * 100)}%`;
+  wbCellEditorEl.style.height = `${Math.max(6, ((cellH * wbZoom) / WB_HEIGHT) * 100)}%`;
+  wbCellEditorEl.style.display = "block";
+  setTimeout(() => { wbCellEditorEl.focus(); wbCellEditorEl.select?.(); }, 10);
+}
+
+if (wbCellEditorEl) {
+  wbCellEditorEl.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); closeWbCellEditor(false); }
+    else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); closeWbCellEditor(true); }
+    else if (e.key === "Tab") {
+      e.preventDefault();
+      const cur = wbActiveCellEdit;
+      if (!cur) return;
+      const total = cur.rows * cur.cols;
+      const flat = (cur.row * cur.cols + cur.col + (e.shiftKey ? -1 : 1) + total) % total;
+      const nextRow = Math.floor(flat / cur.cols), nextCol = flat % cur.cols, tblId = cur.tableId;
+      closeWbCellEditor(true);
+      const tblOp = (wbPagesOps[wbPageIdx] || []).find((o) => o.action === "table" && o.id === tblId);
+      if (tblOp) {
+        const tbl = parseWbTableData(tblOp.data);
+        const { rx, ry, rw, rh } = getWbTableRectPx(tblOp);
+        openWbCellEditor({ tableOp: tblOp, tbl, row: nextRow, col: nextCol, rx, ry, rw, rh, cellW: rw / tbl.cols, cellH: rh / tbl.rows });
+      }
+    }
+  });
+  wbCellEditorEl.addEventListener("blur", () => { if (wbActiveCellEdit) closeWbCellEditor(true); });
 }
 function commitWhiteboardText(pt, rawText) {
   const text = String(rawText || "").trim();
   if (!text || !canEditWhiteboard()) return;
   const op = { action: "text", id: wbGenOpId(), page: wbPageIdx, x: pt.x, y: pt.y, color: wbColor, width: parseFloat(els.wbSize?.value) || 5, text };
   ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
-  drawWhiteboardOpOnCtx(wbDrawCtx, op); sendWhiteboardOp(op);
+  drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op);
 }
 function openWhiteboardTextPrompt(pt) {
   if (!els.wbTextInput) return;
   wbPendingTextPt = pt; els.wbTextInput.value = "";
-  els.wbTextInput.style.left = `${Math.min(82, pt.x * 100)}%`;
-  els.wbTextInput.style.top = `${Math.min(88, pt.y * 100)}%`;
+  const screenPos = wbWorldToScreenPct(pt.x, pt.y);
+  els.wbTextInput.style.left = `${Math.max(2, Math.min(82, screenPos.leftPct))}%`;
+  els.wbTextInput.style.top = `${Math.max(2, Math.min(88, screenPos.topPct))}%`;
   els.wbTextInput.style.display = "block";
   setTimeout(() => els.wbTextInput.focus(), 10);
 }
@@ -3106,7 +3878,7 @@ function wbRedo() {
   ensureWbPageSlot(wbPageIdx);
   const group = wbRedoStacks[wbPageIdx].pop();
   if (!group || group.length === 0) return;
-  for (const op of group) { wbPagesOps[wbPageIdx].push(op); drawWhiteboardOpOnCtx(wbDrawCtx, op); sendWhiteboardOp(op); }
+  for (const op of group) { wbPagesOps[wbPageIdx].push(op); drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op); }
 }
 function handleWhiteboardImageFile(file) {
   if (!file || !canEditWhiteboard()) return;
@@ -3122,7 +3894,7 @@ function handleWhiteboardImageFile(file) {
       if (dataUrl.length > 48000 || !dataUrl.startsWith("data:image/webp")) dataUrl = off.toDataURL("image/jpeg", 0.68);
       if (dataUrl.length > 56000) dataUrl = off.toDataURL("image/jpeg", 0.45);
       const normW = Math.min(0.68, cw / WB_WIDTH), normH = Math.min(0.72, (cw / WB_WIDTH) * (ch / cw) * (WB_WIDTH / WB_HEIGHT));
-      const x1 = (1 - normW) / 2, y1 = (1 - normH) / 2;
+      const x1 = (0.5 - wbViewX) / wbZoom - normW / 2, y1 = (0.5 - wbViewY) / wbZoom - normH / 2;
       const op = { action: "image", id: wbGenOpId(), page: wbPageIdx, x: x1, y: y1, x2: x1 + normW, y2: y1 + normH, data: dataUrl };
       ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
       wbImageCache.set(dataUrl, img); renderWhiteboardDraw(); sendWhiteboardOp(op);
@@ -3134,18 +3906,84 @@ function handleWhiteboardImageFile(file) {
 
 els.wbCursorCanvas.addEventListener("pointerdown", (e) => {
   e.stopPropagation();
+  if (e.button === 1 || wbTool === "pan") {
+    e.preventDefault();
+    if (wbActiveCellEdit) closeWbCellEditor(true);
+    if (els.wbTextInput && els.wbTextInput.style.display !== "none") els.wbTextInput.style.display = "none";
+    const rect = els.wbCursorCanvas.getBoundingClientRect();
+    wbPanning = true;
+    wbPanDragStart = { x: e.clientX, y: e.clientY, origViewX: wbViewX, origViewY: wbViewY, w: Math.max(1, rect.width), h: Math.max(1, rect.height) };
+    els.whiteboardCard?.classList.add("is-panning");
+    els.wbCursorCanvas.setPointerCapture?.(e.pointerId);
+    return;
+  }
   if (!canEditWhiteboard()) { showToast("🔒 La pizarra está bloqueada solo para el anfitrión"); return; }
   const pt = wbPoint(e);
+  if (wbActiveCellEdit) closeWbCellEditor(true);
+  if (wbTool === "select") {
+    const elHit = findWbElementHit(pt);
+    wbSelectedOpId = elHit ? elHit.opId : "";
+    renderWhiteboardOverlay();
+    if (elHit) {
+      wbSelectDrag = { opId: elHit.opId, mode: elHit.handle, startPt: pt, orig: { ...elHit.bounds }, lastDx: 0, lastDy: 0 };
+      els.wbCursorCanvas.setPointerCapture?.(e.pointerId);
+    }
+    return;
+  }
+  if (wbTool === "table" || wbTool === "text" || wbTool === "sticky") {
+    const hit = findWbTableHit(pt);
+    if (hit) { openWbCellEditor(hit); return; }
+    const sHit = findWbStickyHit(pt);
+    if (sHit) { openWbStickyEditor(sHit); return; }
+  }
   if (wbTool === "text") { openWhiteboardTextPrompt(pt); return; }
   wbDrawing = true; wbStartPt = pt; wbLastPt = pt; wbPreviewPt = pt; wbCurrentOpId = wbGenOpId();
+  if (wbTool === "laser") {
+    const arr = wbLaserTrails.get("self") || [];
+    arr.push({ x: pt.x, y: pt.y, color: "#ef4444", ts: Date.now() });
+    wbLaserTrails.set("self", arr);
+    sendWhiteboardOp({ action: "laser", x: pt.x, y: pt.y, color: "#ef4444" });
+    renderWhiteboardOverlay();
+  }
   els.wbCursorCanvas.setPointerCapture?.(e.pointerId);
 });
 els.wbCursorCanvas.addEventListener("pointermove", (e) => {
+  if (wbPanning && wbPanDragStart) {
+    wbViewX = wbPanDragStart.origViewX + (e.clientX - wbPanDragStart.x) / wbPanDragStart.w;
+    wbViewY = wbPanDragStart.origViewY + (e.clientY - wbPanDragStart.y) / wbPanDragStart.h;
+    scheduleWbViewportRender();
+    return;
+  }
   const pt = wbPoint(e);
+  if (wbSelectDrag && canEditWhiteboard()) {
+    const dx = pt.x - wbSelectDrag.startPt.x, dy = pt.y - wbSelectDrag.startPt.y, o = wbSelectDrag.orig;
+    if (wbSelectDrag.mode === "se" && o.resizable) {
+      const nextX2 = Math.max(o.x + 0.05, o.x2 + dx), nextY2 = Math.max(o.y + 0.05, o.y2 + dy);
+      applyWbTransformOp(wbPageIdx, { id: wbSelectDrag.opId, x: o.x, y: o.y, x2: nextX2, y2: nextY2 });
+      wbSelectDrag.pendingRect = { x: o.x, y: o.y, x2: nextX2, y2: nextY2 };
+    } else {
+      const incDx = dx - wbSelectDrag.lastDx, incDy = dy - wbSelectDrag.lastDy;
+      wbSelectDrag.lastDx = dx; wbSelectDrag.lastDy = dy;
+      const nx1 = o.x + dx, ny1 = o.y + dy, nx2 = o.x2 + dx, ny2 = o.y2 + dy;
+      applyWbTransformOp(wbPageIdx, { id: wbSelectDrag.opId, x: nx1, y: ny1, x2: nx2, y2: ny2, data: JSON.stringify({ dx: incDx, dy: incDy }) });
+      wbSelectDrag.pendingRect = { x: nx1, y: ny1, x2: nx2, y2: ny2, totalDx: dx, totalDy: dy };
+    }
+    renderWhiteboardDraw(); renderWhiteboardOverlay();
+    return;
+  }
   const now = Date.now();
   if (now - wbLastCursorSentAt > 55) { wbLastCursorSentAt = now; sendWhiteboardOp({ action: "cursor", x: pt.x, y: pt.y }); }
   if (!wbDrawing || !wbLastPt || !canEditWhiteboard()) return;
-  if (["line", "arrow", "rect", "circle"].includes(wbTool)) { wbPreviewPt = pt; renderWhiteboardOverlay(); return; }
+  if (wbTool === "laser") {
+    const arr = wbLaserTrails.get("self") || [];
+    arr.push({ x: pt.x, y: pt.y, color: "#ef4444", ts: Date.now() });
+    if (arr.length > 48) arr.shift();
+    wbLaserTrails.set("self", arr);
+    renderWhiteboardOverlay();
+    if (now - wbLastLaserSentAt > 35) { wbLastLaserSentAt = now; sendWhiteboardOp({ action: "laser", x: pt.x, y: pt.y, color: "#ef4444" }); }
+    return;
+  }
+  if (["line", "arrow", "rect", "rrect", "diamond", "circle", "table", "sticky"].includes(wbTool)) { wbPreviewPt = pt; renderWhiteboardOverlay(); return; }
   const baseSize = parseFloat(els.wbSize?.value) || 5;
   const action = wbTool === "eraser" ? "eraser" : (wbTool === "highlighter" ? "highlighter" : "stroke");
   const op = {
@@ -3154,17 +3992,74 @@ els.wbCursorCanvas.addEventListener("pointermove", (e) => {
     alpha: action === "highlighter" ? 0.34 : 1,
   };
   ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
-  drawWhiteboardOpOnCtx(wbDrawCtx, op); sendWhiteboardOp(op); wbLastPt = pt;
+  drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op); wbLastPt = pt;
 });
 els.wbCursorCanvas.addEventListener("pointerup", (e) => {
+  if (wbPanning) {
+    wbPanning = false; wbPanDragStart = null;
+    els.whiteboardCard?.classList.remove("is-panning");
+    return;
+  }
+  if (wbSelectDrag) {
+    const pr = wbSelectDrag.pendingRect;
+    if (pr && canEditWhiteboard()) {
+      sendWhiteboardOp({ action: "transform", id: wbSelectDrag.opId, page: wbPageIdx, x: pr.x, y: pr.y, x2: pr.x2, y2: pr.y2, data: JSON.stringify({ dx: pr.totalDx || 0, dy: pr.totalDy || 0 }) });
+    }
+    wbSelectDrag = null;
+    return;
+  }
   if (!wbDrawing) return;
   const pt = wbPoint(e);
-  if (canEditWhiteboard() && wbStartPt && ["line", "arrow", "rect", "circle"].includes(wbTool) && Math.hypot(pt.x - wbStartPt.x, pt.y - wbStartPt.y) > 0.005) {
+  if (wbTool === "laser") { wbDrawing = false; wbStartPt = null; wbLastPt = null; wbPreviewPt = null; return; }
+  if (canEditWhiteboard() && wbStartPt && wbTool === "sticky") {
+    const dist = Math.hypot(pt.x - wbStartPt.x, pt.y - wbStartPt.y);
+    let x1 = wbStartPt.x, y1 = wbStartPt.y, x2 = pt.x, y2 = pt.y;
+    if (dist < 0.04) { x2 = x1 + 0.16; y2 = y1 + 0.20; }
+    const op = { action: "sticky", id: wbCurrentOpId || wbGenOpId(), page: wbPageIdx, x: Math.min(x1, x2), y: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2), color: wbStickyColor, text: "" };
+    ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
+    drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op);
+    openWbStickyEditor(op);
+  } else if (canEditWhiteboard() && wbStartPt && wbTool === "table") {
+    const cfg = getWbTableConfig();
+    const dist = Math.hypot(pt.x - wbStartPt.x, pt.y - wbStartPt.y);
+    let x1 = wbStartPt.x, y1 = wbStartPt.y, x2 = pt.x, y2 = pt.y;
+    if (dist < 0.04) {
+      const defW = 0.46, defH = Math.min(0.56, Math.max(0.24, cfg.rows * 0.07));
+      x1 = wbStartPt.x; y1 = wbStartPt.y; x2 = x1 + defW; y2 = y1 + defH;
+    }
+    const cells = Array.from({ length: cfg.rows }, (_, r) =>
+      Array.from({ length: cfg.cols }, (_, c) => (cfg.header && r === 0 ? `Col ${c + 1}` : ""))
+    );
+    const op = {
+      action: "table", id: wbCurrentOpId || wbGenOpId(), page: wbPageIdx,
+      x: Math.min(x1, x2), y: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2),
+      color: wbColor, width: parseFloat(els.wbSize?.value) || 5,
+      data: JSON.stringify({ rows: cfg.rows, cols: cfg.cols, header: cfg.header, cells }),
+    };
+    ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
+    drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op);
+    const { rx, ry, rw, rh } = getWbTableRectPx(op);
+    const tbl = parseWbTableData(op.data);
+    openWbCellEditor({ tableOp: op, tbl, row: 0, col: 0, rx, ry, rw, rh, cellW: rw / tbl.cols, cellH: rh / tbl.rows });
+  } else if (canEditWhiteboard() && wbStartPt && ["line", "arrow", "rect", "rrect", "diamond", "circle"].includes(wbTool) && Math.hypot(pt.x - wbStartPt.x, pt.y - wbStartPt.y) > 0.005) {
     const op = { action: wbTool, id: wbCurrentOpId || wbGenOpId(), page: wbPageIdx, x: wbStartPt.x, y: wbStartPt.y, x2: pt.x, y2: pt.y, color: wbColor, width: parseFloat(els.wbSize?.value) || 5 };
     ensureWbPageSlot(wbPageIdx); wbPagesOps[wbPageIdx].push(op); wbRedoStacks[wbPageIdx] = [];
-    drawWhiteboardOpOnCtx(wbDrawCtx, op); sendWhiteboardOp(op);
+    drawWbOpOnDrawCanvas(op); sendWhiteboardOp(op);
   }
   wbDrawing = false; wbStartPt = null; wbLastPt = null; wbPreviewPt = null; renderWhiteboardOverlay();
+});
+els.wbCursorCanvas.addEventListener("dblclick", (e) => {
+  e.stopPropagation();
+  if (wbTool === "pan" || !canEditWhiteboard()) return;
+  const pt = wbPoint(e);
+  const hit = findWbTableHit(pt);
+  if (hit) { openWbCellEditor(hit); return; }
+  const sHit = findWbStickyHit(pt);
+  if (sHit) openWbStickyEditor(sHit);
+});
+els.wbCursorCanvas.addEventListener("pointercancel", () => {
+  wbPanning = false; wbPanDragStart = null;
+  els.whiteboardCard?.classList.remove("is-panning");
 });
 els.whiteboardCard.onclick = (ev) => {
   if (ev.target.closest("button, select, input, .wb-toolbar, .wb-canvas-wrap")) return;
@@ -3254,8 +4149,46 @@ document.getElementById("btnWbSave").onclick = (e) => {
   e.stopPropagation();
   const out = document.createElement("canvas"); out.width = WB_WIDTH; out.height = WB_HEIGHT;
   const octx = out.getContext("2d"); octx.drawImage(els.wbBgCanvas, 0, 0); octx.drawImage(els.wbDrawCanvas, 0, 0);
-  const a = document.createElement("a"); a.download = `pizarra-pydoit-p${wbPageIdx + 1}.png`; a.href = out.toDataURL("image/png"); a.click();
+  const a = document.createElement("a"); a.download = `pizarra-izeri-p${wbPageIdx + 1}.png`; a.href = out.toDataURL("image/png"); a.click();
 };
+document.getElementById("btnWbCopy")?.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  try {
+    const out = document.createElement("canvas"); out.width = WB_WIDTH; out.height = WB_HEIGHT;
+    const octx = out.getContext("2d"); octx.drawImage(els.wbBgCanvas, 0, 0); octx.drawImage(els.wbDrawCanvas, 0, 0);
+    const blob = await new Promise((res) => out.toBlob(res, "image/png"));
+    if (blob && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      showToast("📋 Pizarra copiada al portapapeles");
+    } else {
+      showToast("Usa 💾 PNG si tu navegador bloquea copiar imágenes al portapapeles", true);
+    }
+  } catch (err) { showToast("No se pudo copiar la pizarra: " + (err?.message || err), true); }
+});
+document.getElementById("btnWbExportAll")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const pageImgs = [];
+  const offBg = document.createElement("canvas"); offBg.width = WB_WIDTH; offBg.height = WB_HEIGHT;
+  const bCtx = offBg.getContext("2d"); bCtx.fillStyle = wbBgMode === "dark" ? "#0f172a" : "#f8fafc"; bCtx.fillRect(0, 0, WB_WIDTH, WB_HEIGHT);
+  const off = document.createElement("canvas"); off.width = WB_WIDTH; off.height = WB_HEIGHT;
+  const octx = off.getContext("2d");
+  for (let p = 0; p < wbPageCount; p++) {
+    const ops = wbPagesOps[p] || [];
+    if (ops.length === 0 && wbPageCount > 1 && p !== wbPageIdx) continue;
+    octx.setTransform(1, 0, 0, 1, 0, 0); octx.drawImage(offBg, 0, 0);
+    for (const op of ops) drawWhiteboardOpOnCtx(octx, op);
+    pageImgs.push({ num: p + 1, src: off.toDataURL("image/png") });
+  }
+  const htmlDoc = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Pizarra Izeri (${pageImgs.length} páginas)</title><style>@page{size:landscape;margin:8mm;}body{margin:0;font-family:system-ui,sans-serif;background:#fff;color:#0f172a;}.pg{page-break-after:always;text-align:center;margin-bottom:10px;}.pg:last-child{page-break-after:auto;}img{max-width:100%;height:auto;border:1px solid #cbd5e1;border-radius:6px;}h3{margin:4px 0 6px;font-size:12px;color:#475569;}</style></head><body>${pageImgs.map((pg) => `<div class="pg"><h3>Izeri · Pizarra página ${pg.num}</h3><img src="${pg.src}"/></div>`).join("")}</body></html>`;
+  const frame = document.createElement("iframe"); frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  document.body.appendChild(frame);
+  frame.onload = () => {
+    try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch (_) { }
+    setTimeout(() => frame.remove(), 4000);
+  };
+  frame.srcdoc = htmlDoc;
+  showToast(`📑 Preparando PDF con ${pageImgs.length} página(s)...`);
+});
 document.getElementById("btnWbFs").onclick = (e) => {
   e.stopPropagation();
   if (document.fullscreenElement === els.whiteboardCard) document.exitFullscreen?.().catch(() => { });
@@ -3610,6 +4543,10 @@ function syncSettingsModalInputs() {
   if (els.cfgNotifyToasts) els.cfgNotifyToasts.checked = appSettings.notifyToasts !== false;
   if (els.cfgNotifySound) els.cfgNotifySound.checked = Boolean(appSettings.notifySound);
   if (els.cfgReactionSounds) els.cfgReactionSounds.checked = appSettings.reactionSounds !== false;
+  if (els.cfgDoorSounds) els.cfgDoorSounds.checked = appSettings.doorSounds !== false;
+  if (els.cfgCountdownWarn) els.cfgCountdownWarn.checked = appSettings.countdownWarn !== false;
+  if (els.cfgFollowPresenter) els.cfgFollowPresenter.checked = Boolean(appSettings.followPresenter);
+  document.getElementById("btnWbFollow")?.classList.toggle("active", Boolean(appSettings.followPresenter));
   if (els.cfgScreenFit) els.cfgScreenFit.value = appSettings.screenFitDefault || "contain";
   if (els.cfgLocalPreviewCompact) els.cfgLocalPreviewCompact.checked = appSettings.localPreviewCompact !== false;
   if (els.cfgEnableShortcuts) els.cfgEnableShortcuts.checked = appSettings.enableShortcuts !== false;
@@ -3713,6 +4650,7 @@ if (els.cfgMirror) els.cfgMirror.onchange = () => { appSettings.mirrorLocalCam =
   [els.cfgJoinMicAuto, "joinMicAuto"], [els.cfgJoinCamAuto, "joinCamAuto"],
   [els.cfgRecWatermark, "recIncludeWatermark"], [els.cfgRecCursors, "recIncludeCursors"],
   [els.cfgNotifyToasts, "notifyToasts"], [els.cfgNotifySound, "notifySound"], [els.cfgReactionSounds, "reactionSounds"],
+  [els.cfgDoorSounds, "doorSounds"], [els.cfgCountdownWarn, "countdownWarn"], [els.cfgFollowPresenter, "followPresenter"],
   [els.cfgLocalPreviewCompact, "localPreviewCompact"], [els.cfgEnableShortcuts, "enableShortcuts"],
   [els.cfgPushToTalk, "pushToTalk"],
 ].forEach(([el, k]) => { if (el) el.onchange = () => { appSettings[k] = el.checked; saveAppSettings(); }; });
@@ -3751,6 +4689,10 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && appSettings.pushToTalk !== false && els.joinOverlay.classList.contains("hidden") && !isTyping) {
     e.preventDefault();
     if (!e.repeat && !guestPttHolding) {
+      if (typeof canGuestUnmuteMic === "function" && !canGuestUnmuteMic()) {
+        showToast("✋ 'Dar la palabra' está activo: levanta la mano y espera permiso para hablar", true);
+        return;
+      }
       const aTrack = localStream?.getAudioTracks()[0];
       if (aTrack) {
         if (!aTrack.enabled) {
@@ -3784,6 +4726,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "r" && !isGuest) { e.preventDefault(); els.btnRecord?.click(); }
   else if (k === "s" && !isGuest) { e.preventDefault(); els.btnCaptions?.click(); }
   else if (k === "c" && els.chatDetails) { e.preventDefault(); els.chatDetails.open = !els.chatDetails.open; }
+  else if (k === "f") { e.preventDefault(); if (typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(); }
   else if (k === "escape" && els.settingsModal && !els.settingsModal.classList.contains("hidden")) closeSettingsModal();
 });
 document.addEventListener("keyup", (e) => {
@@ -4017,7 +4960,7 @@ cfgVbgFileInput?.addEventListener("change", () => {
 
 // --- Reactions, Polls, Chunked Files, Live Captions & Minutes ---
 function handleIncomingReaction(cm) {
-  if (!cm?.emoji) return;
+  if (!cm?.emoji || focusModeEnabled) return;
   const card = (cm.from && cm.from !== selfId) ? (remoteCards.get(cm.from)?.card || els.stageSection) : els.localCard;
   if (card) {
     const el = document.createElement("div"); el.className = "floating-reaction"; el.textContent = cm.emoji;
@@ -4789,13 +5732,46 @@ function renderCaptionBar() {
     }
     if (interimCaptionText) {
       const line = document.createElement("div"); line.className = "caption-line interim";
-      const author = document.createElement("span"); author.className = "caption-line-author"; author.textContent = `${guestNameValue}:`;
+      const author = document.createElement("span"); author.className = "caption-line-author"; author.textContent = `${interimCaptionAuthor || guestNameValue}:`;
       line.append(author, document.createTextNode(interimCaptionText)); wrap.appendChild(line);
     }
   }
   renderTranscriptPanel();
 }
 setInterval(() => { if (els.captionBar && els.captionBar.style.display !== "none") renderCaptionBar(); }, 1500);
+
+let lastLocalSpeakingAt = 0;
+let lastRemoteCaptionSpeaker = null;
+let roomCaptionsActive = false;
+let interimCaptionAuthor = "";
+
+function resolveGuestCaptionSpeaker() {
+  const aTrack = localStream?.getAudioTracks()[0] || null;
+  const localUnmuted = Boolean(aTrack && aTrack.enabled);
+  const now = Date.now();
+  const localSpokeRecently = localUnmuted && (now - lastLocalSpeakingAt < 2600);
+  if (!localSpokeRecently && lastRemoteCaptionSpeaker && (now - lastRemoteCaptionSpeaker.at < 3500)) {
+    return { id: lastRemoteCaptionSpeaker.id, name: lastRemoteCaptionSpeaker.name, isRemote: true };
+  }
+  return { id: selfId, name: guestNameValue, isRemote: false };
+}
+
+function shouldEmitGuestCaptionResult(spk) {
+  const aTrack = localStream?.getAudioTracks()[0] || null;
+  const localUnmuted = Boolean(aTrack && aTrack.enabled);
+  if (!captionsEnabled && roomCaptionsActive) return localUnmuted;
+  if (!localUnmuted && peerNames.size > 0) return Boolean(spk?.isRemote);
+  return true;
+}
+
+function syncGuestRoomCaptionsState(enabled) {
+  const next = Boolean(enabled);
+  if (next === roomCaptionsActive && !(next && !speechRec)) return;
+  roomCaptionsActive = next;
+  if (next && !captionsEnabled && !speechRec) startGuestSpeechRecognizerEngine(true);
+  else if (!next && !captionsEnabled && speechRec) stopGuestSpeechRecognizerEngine();
+}
+
 function handleIncomingCaption(cm) {
   if (!cm?.text) return;
   captionErrorText = "";
@@ -4804,9 +5780,20 @@ function handleIncomingCaption(cm) {
   if (liveCaptionsLog.length > 40) liveCaptionsLog.shift();
   recordMeetingMinute(cm.ts || Date.now(), "caption", name, cm.text); renderCaptionBar();
 }
-function startLiveCaptions() {
+
+function stopGuestSpeechRecognizerEngine() {
+  interimCaptionText = "";
+  interimCaptionAuthor = "";
+  if (speechRec) { try { speechRec.onend = null; speechRec.stop(); } catch (_) { } speechRec = null; }
+}
+
+function startGuestSpeechRecognizerEngine(backgroundMode = false) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { showToast("Tu navegador no soporta subtítulos por voz (usa Chrome/Edge)", true); return; }
+  if (!SR) {
+    if (!backgroundMode) showToast("Tu navegador no soporta subtítulos por voz (usa Chrome/Edge)", true);
+    return false;
+  }
+  if (speechRec) return true;
   try {
     captionErrorText = "";
     speechRec = new SR(); speechRec.lang = appSettings.captionLang || "es-MX";
@@ -4814,17 +5801,25 @@ function startLiveCaptions() {
     speechRec.onresult = (event) => {
       captionErrorText = "";
       let interim = "";
+      const spk = resolveGuestCaptionSpeaker();
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i], tr = (res[0]?.transcript || "").trim(); if (!tr) continue;
         if (res.isFinal) {
-          const ts = Date.now();
-          handleIncomingCaption({ from: selfId, name: guestNameValue, text: tr, ts });
-          sendControl({ type: "caption", from: selfId, name: guestNameValue, text: tr, ts });
+          if (shouldEmitGuestCaptionResult(spk)) {
+            const ts = Date.now();
+            handleIncomingCaption({ from: spk.id, name: spk.name, text: tr, ts });
+            sendControl({ type: "caption", from: spk.id, name: spk.name, text: tr, ts });
+          }
         } else interim += (interim ? " " : "") + tr;
       }
-      interimCaptionText = interim; renderCaptionBar();
+      if (captionsEnabled && shouldEmitGuestCaptionResult(spk)) {
+        interimCaptionText = interim;
+        interimCaptionAuthor = spk.name;
+        renderCaptionBar();
+      }
     };
     speechRec.onerror = (ev) => {
+      if (backgroundMode && !captionsEnabled) { stopGuestSpeechRecognizerEngine(); return; }
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
         captionErrorText = "Permiso de micrófono o servicio de voz bloqueado por el navegador.";
         stopLiveCaptions(); showToast("Permite acceso al micrófono para subtítulos", true);
@@ -4836,18 +5831,39 @@ function startLiveCaptions() {
         renderCaptionBar();
       }
     };
-    speechRec.onend = () => { if (captionsEnabled && speechRec) { try { speechRec.start(); } catch (_) { } } };
-    captionsEnabled = true; speechRec.start(); els.btnCaptions?.classList.add("is-sharing");
-    if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = "Subtítulos ON";
-    renderCaptionBar();
-    showToast("💬 Subtítulos en vivo activados");
-  } catch (err) { captionsEnabled = false; renderCaptionBar(); showToast("No se pudo iniciar subtítulos: " + err.message, true); }
+    speechRec.onend = () => { if ((captionsEnabled || roomCaptionsActive) && speechRec) { try { speechRec.start(); } catch (_) { } } };
+    speechRec.start();
+    return true;
+  } catch (err) {
+    speechRec = null;
+    if (!backgroundMode) showToast("No se pudo iniciar subtítulos: " + err.message, true);
+    return false;
+  }
+}
+
+function startLiveCaptions() {
+  captionsEnabled = true;
+  if (!startGuestSpeechRecognizerEngine(false)) {
+    captionsEnabled = false; renderCaptionBar(); return;
+  }
+  els.btnCaptions?.classList.add("is-sharing");
+  if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = "Subtítulos ON";
+  renderCaptionBar();
+  showToast("💬 Subtítulos en vivo activados");
+  if (canGuestModerate()) {
+    roomCaptionsActive = true;
+    sendControl({ type: "caption-sync", from: selfId, name: guestNameValue, enabled: true });
+  }
 }
 function stopLiveCaptions() {
-  captionsEnabled = false; interimCaptionText = ""; captionErrorText = "";
-  if (speechRec) { try { speechRec.onend = null; speechRec.stop(); } catch (_) { } speechRec = null; }
+  captionsEnabled = false; captionErrorText = "";
+  stopGuestSpeechRecognizerEngine();
   els.btnCaptions?.classList.remove("is-sharing");
   if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = "Subtítulos"; renderCaptionBar();
+  if (canGuestModerate() && roomCaptionsActive) {
+    roomCaptionsActive = false;
+    sendControl({ type: "caption-sync", from: selfId, name: guestNameValue, enabled: false });
+  }
 }
 document.getElementById("btnToggleTranscript")?.addEventListener("click", (e) => {
   e.stopPropagation(); if (guestAuthMode === "guest") return;
@@ -4900,6 +5916,26 @@ if (els.btnExportMinutes) {
         lines.push(``);
       }
     }
+    if (latestSharedNotesText.trim()) {
+      lines.push(`## Notas compartidas`, ``, latestSharedNotesText.trim(), ``);
+    }
+    if (guestAgendaItems.length > 0) {
+      lines.push(`## Agenda`);
+      for (const a of guestAgendaItems) {
+        const mark = a.status === "done" ? "✅" : (a.status === "active" ? "▶" : "⏳");
+        const mins = a.minutes > 0 ? ` (${a.minutes} min)` : "";
+        lines.push(`- ${mark} ${a.title}${mins}`);
+      }
+      lines.push(``);
+    }
+    if (guestActionItems.length > 0) {
+      lines.push(`## Acuerdos y tareas`);
+      for (const it of guestActionItems) {
+        const who = it.assignee ? ` — _Responsable:_ ${it.assignee}` : "";
+        lines.push(`- [${it.done ? "x" : " "}] ${it.text}${who}`);
+      }
+      lines.push(``);
+    }
     lines.push(`## Registro cronológico (Chat, Subtítulos y Archivos)`);
     if (meetingMinutes.length === 0) lines.push(`_Sin intervenciones registradas._`);
     else for (const item of meetingMinutes) {
@@ -4926,7 +5962,13 @@ function canGuestModerate() {
 function syncGuestModeRestrictions(isGuestMode) {
   // Barra superior: para invitado o usuario web sin rol de moderador, ocultar todo menos el botón Salir.
   const hideTopBar = isGuestMode || !canGuestModerate();
-  for (const el of [els.meetingTimerBadge, els.connBadge, els.roomBadge, document.getElementById("btnOpenJoin")]) {
+  for (const el of [
+    els.meetingTimerBadge,
+    els.connBadge,
+    els.roomBadge,
+    document.getElementById("participantsBadge"),
+    document.getElementById("btnOpenJoin"),
+  ]) {
     if (el) el.style.display = hideTopBar ? "none" : "";
   }
   if (hideTopBar && els.recBadge) els.recBadge.style.display = "none";
@@ -4937,12 +5979,14 @@ function syncGuestModeRestrictions(isGuestMode) {
   if (els.btnCaptions) els.btnCaptions.style.display = isGuestMode ? "none" : "";
   if (isGuestMode && els.btnRecordPause) els.btnRecordPause.style.display = "none";
 
-  // Chat: ocultar Encuesta, Acta y Asistencia al invitado.
+  // Chat: ocultar menú Reunión (Encuesta, Acta y Asistencia) al invitado.
+  document.getElementById("chatMeetingWrap")?.classList.toggle("hidden", isGuestMode);
   if (els.btnCreatePoll) els.btnCreatePoll.style.display = isGuestMode ? "none" : "";
   if (els.btnExportMinutes) els.btnExportMinutes.style.display = isGuestMode ? "none" : "";
   if (els.btnExportAttendance) els.btnExportAttendance.style.display = isGuestMode ? "none" : "";
   if (isGuestMode && els.pollComposer) els.pollComposer.classList.add("hidden");
   if (typeof renderTranscriptPanel === "function") renderTranscriptPanel();
+  if (typeof syncGuestParticipantsUI === "function") syncGuestParticipantsUI();
 
   // Barra lateral: mostrar "Mi perfil" solo al invitado.
   const mainContainer = document.querySelector("main.container");
@@ -5111,6 +6155,26 @@ function handleIncomingGuestModeration(cm) {
     spotlightByName = cm.targetId ? actor : "";
     syncGuestModerationUI();
     refreshStageLayout();
+  } else if (cm.modAction === "controlled-mic") {
+    guestControlledMic = Boolean(cm.enabled);
+    if (!guestControlledMic) guestAllowedSpeakers.clear();
+    if (typeof enforceGuestControlledMicLocal === "function") enforceGuestControlledMicLocal();
+    syncGuestModerationUI();
+    syncRaisedHandsUI();
+    showToast(guestControlledMic
+      ? `🎤 ${actor} activó "Dar la palabra": levanta la mano para pedir micrófono`
+      : `🎤 ${actor} desactivó "Dar la palabra": micrófono libre`, true);
+  } else if (cm.modAction === "allow-speak" && cm.targetId) {
+    guestAllowedSpeakers.add(cm.targetId);
+    syncRaisedHandsUI();
+    if (cm.targetId === selfId) showToast(`🎤 ${actor} te dio la palabra: ya puedes activar tu micrófono`, true);
+  } else if (cm.modAction === "revoke-speak" && cm.targetId) {
+    guestAllowedSpeakers.delete(cm.targetId);
+    if (cm.targetId === selfId) {
+      if (typeof enforceGuestControlledMicLocal === "function") enforceGuestControlledMicLocal(true);
+      showToast(`🔇 ${actor} cerró tu turno de palabra`, true);
+    }
+    syncRaisedHandsUI();
   }
 }
 if (els.btnLocalSpotlight) {
@@ -5291,6 +6355,11 @@ function renderGuestCountdownTicker() {
     }
   } else {
     els.countdownBannerText.textContent = `⏳ ${formatElapsedClock(remSec)}${by}`;
+    if (remSec <= 30 && !guestCountdownWarned30s) {
+      guestCountdownWarned30s = true;
+      playCountdown30sWarn();
+      showToast("⏳ Quedan 30 segundos en el cronómetro", true);
+    }
   }
   els.countdownBanner.classList.remove("hidden");
   if (els.btnStopCountdown) {
@@ -5302,6 +6371,17 @@ setInterval(renderGuestCountdownTicker, 500);
 function syncGuestModQuickControls() {
   const canMod = canGuestModerate();
   if (els.modQuickBar) els.modQuickBar.classList.toggle("hidden", !canMod);
+  const btnCtrlMic = document.getElementById("btnControlledMic");
+  if (btnCtrlMic) {
+    btnCtrlMic.textContent = guestControlledMic ? "🎤 Dar palabra: ON" : "🎤 Dar palabra: OFF";
+    btnCtrlMic.classList.toggle("is-active", guestControlledMic);
+  }
+  for (const id of ["btnStartPulse", "btnStartRoulette", "btnOpenBreakouts"]) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = canMod ? "" : "none";
+  }
+  if (typeof syncGuestActionItemsUI === "function") syncGuestActionItemsUI(guestActionItems);
+  if (typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
   if (els.btnRoomLockToggle) {
     els.btnRoomLockToggle.textContent = guestRoomLocked ? "🔐 Candado: Bloqueada" : "🔓 Candado: Abierta";
     els.btnRoomLockToggle.classList.toggle("is-active", guestRoomLocked);
@@ -5722,3 +6802,956 @@ document.getElementById("btnSaveShortRoom")?.addEventListener("click", () => {
 });
 
 renderGuestSavedRoomsUI();
+
+// --- UX Streamlining: Participants Modal, Quick Device Pickers & Chat Menus (Web Portal) ---
+function syncGuestDockMoreDot() {
+  const dot = document.getElementById("dockMoreDot");
+  if (!dot) return;
+  const wbOn = els.whiteboardCard && els.whiteboardCard.style.display !== "none";
+  const capOn = typeof captionsEnabled !== "undefined" && !!captionsEnabled;
+  const recOn = typeof isRecordingActive !== "undefined" && !!isRecordingActive;
+  dot.classList.toggle("hidden", !(wbOn || capOn || recOn));
+}
+
+function renderGuestParticipantsModal() {
+  const list = document.getElementById("participantsModalList");
+  if (!list) return;
+  const rows = [];
+  const aTrack = localStream ? localStream.getAudioTracks()[0] : null;
+  const vTrack = localStream ? localStream.getVideoTracks()[0] : null;
+  const selfLabel = guestNameValue || "Invitado";
+  rows.push({
+    name: `${selfLabel} (Tú)`,
+    initials: initials(selfLabel),
+    role: guestAuthMode === "guest" ? "Invitado" : (selfId === hostPeerId ? "HOST" : (guestModerators.has(selfId) ? "MOD" : "Participante")),
+    roleClass: guestAuthMode === "guest" ? "guest" : (selfId === hostPeerId ? "host" : ""),
+    hand: localHandRaised,
+    micText: aTrack && aTrack.enabled ? "🎙️" : "🔇",
+    camText: vTrack && vTrack.enabled ? "📷" : "",
+  });
+  for (const [id, name] of peerNames.entries()) {
+    if (!id || id === selfId) continue;
+    const isH = id === hostPeerId;
+    const isM = !isH && guestModerators.has(id);
+    rows.push({
+      peerId: id,
+      name: name || `Participante ${id.slice(0, 6)}`,
+      initials: initials(name || id),
+      role: isH ? "HOST" : (isM ? "MOD" : "Participante"),
+      roleClass: isH ? "host" : "",
+      hand: raisedHandPeers.has(id),
+      canGrantSpeak: canGuestModerate() && guestControlledMic && !isH && !isM,
+      allowedSpeak: guestAllowedSpeakers.has(id),
+      micText: "",
+      camText: "",
+    });
+  }
+  list.innerHTML = "";
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "participant-row";
+    const info = document.createElement("div");
+    info.className = "participant-info";
+    const av = document.createElement("span");
+    av.className = "participant-avatar";
+    av.textContent = r.initials;
+    const nm = document.createElement("span");
+    nm.className = "participant-name";
+    nm.textContent = r.name;
+    info.append(av, nm);
+    const badges = document.createElement("div");
+    badges.className = "participant-badges";
+    if (r.canGrantSpeak && r.peerId) {
+      const sp = document.createElement("button");
+      sp.type = "button";
+      sp.className = "btn subtle-btn";
+      sp.style.cssText = "padding:2px 7px;font-size:0.72rem;min-height:22px";
+      sp.textContent = r.allowedSpeak ? "🔇 Quitar palabra" : "🎤 Dar palabra";
+      sp.onclick = () => {
+        const nextAction = r.allowedSpeak ? "revoke-speak" : "allow-speak";
+        if (nextAction === "allow-speak") guestAllowedSpeakers.add(r.peerId);
+        else guestAllowedSpeakers.delete(r.peerId);
+        sendControl({ type: "moderate", from: selfId, name: guestNameValue, modAction: nextAction, targetId: r.peerId });
+        renderGuestParticipantsModal();
+        syncRaisedHandsUI();
+      };
+      badges.appendChild(sp);
+    }
+    if (r.hand) {
+      const h = document.createElement("span");
+      h.className = "tag";
+      h.textContent = "✋";
+      badges.appendChild(h);
+    }
+    if (r.micText) {
+      const m = document.createElement("span");
+      m.className = "tag";
+      m.textContent = r.micText;
+      badges.appendChild(m);
+    }
+    if (r.camText) {
+      const c = document.createElement("span");
+      c.className = "tag";
+      c.textContent = r.camText;
+      badges.appendChild(c);
+    }
+    const roleTag = document.createElement("span");
+    roleTag.className = `tag ${r.roleClass}`.trim();
+    roleTag.textContent = r.role;
+    badges.appendChild(roleTag);
+    row.append(info, badges);
+    list.appendChild(row);
+  }
+}
+
+function syncGuestParticipantsUI() {
+  const count = 1 + Array.from(peerNames.keys()).filter((id) => id && id !== selfId).length;
+  const countEl = document.getElementById("participantsCount");
+  if (countEl) countEl.textContent = String(count);
+  const modal = document.getElementById("participantsModal");
+  if (modal && !modal.classList.contains("hidden")) renderGuestParticipantsModal();
+}
+
+(() => {
+  const pBadge = document.getElementById("participantsBadge");
+  const pModal = document.getElementById("participantsModal");
+  const pClose = document.getElementById("btnCloseParticipantsModal");
+  const closePModal = () => pModal?.classList.add("hidden");
+  pBadge?.addEventListener("click", () => {
+    renderGuestParticipantsModal();
+    pModal?.classList.remove("hidden");
+  });
+  pClose?.addEventListener("click", closePModal);
+  pModal?.addEventListener("click", (ev) => { if (ev.target === pModal) closePModal(); });
+
+  const micQuickBtn = document.getElementById("btnMicQuick");
+  const micMenu = document.getElementById("micQuickMenu");
+  const camQuickBtn = document.getElementById("btnCamQuick");
+  const camMenu = document.getElementById("camQuickMenu");
+  const dockMoreBtn = document.getElementById("btnDockMore");
+  const dockMorePop = document.getElementById("dockMorePopover");
+  const chatMeetBtn = document.getElementById("btnChatMeetingMenu");
+  const chatMeetPop = document.getElementById("chatMeetingPopover");
+  const chatEmojiBtn = document.getElementById("btnChatEmoji");
+  const chatEmojiPop = document.getElementById("chatEmojiPopover");
+
+  const closeAllDockMenus = (exceptEl = null) => {
+    [
+      [micMenu, micQuickBtn],
+      [camMenu, camQuickBtn],
+      [dockMorePop, dockMoreBtn],
+      [chatMeetPop, chatMeetBtn],
+      [chatEmojiPop, chatEmojiBtn],
+    ].forEach(([pop, btn]) => {
+      if (pop && pop !== exceptEl) {
+        pop.classList.add("hidden");
+        btn?.setAttribute("aria-expanded", "false");
+      }
+    });
+  };
+
+  function addMenuHeading(menu, text) {
+    const h = document.createElement("div");
+    h.className = "dock-menu-title";
+    h.textContent = text;
+    menu.appendChild(h);
+  }
+  function addMenuButton(menu, label, selected, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "dock-menu-item" + (selected ? " is-selected" : "");
+    const sp = document.createElement("span");
+    sp.className = "dock-menu-item-label";
+    sp.textContent = label;
+    const ck = document.createElement("span");
+    ck.textContent = selected ? "✓" : "";
+    b.append(sp, ck);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      onClick();
+      closeAllDockMenus();
+    };
+    menu.appendChild(b);
+  }
+
+  micQuickBtn?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const opening = micMenu?.classList.contains("hidden");
+    closeAllDockMenus(opening ? micMenu : null);
+    if (!opening || !micMenu) return;
+    micMenu.innerHTML = "";
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const mics = list.filter((d) => d.kind === "audioinput");
+      const speakers = list.filter((d) => d.kind === "audiooutput");
+      addMenuHeading(micMenu, "🎙️ Micrófono");
+      addMenuButton(micMenu, "Predeterminado del sistema", !appSettings.micDeviceId, () => {
+        appSettings.micDeviceId = "";
+        saveAppSettings();
+        if (els.cfgMicSelect) els.cfgMicSelect.value = "";
+        switchLocalAudioDeviceIfLive();
+      });
+      mics.forEach((d, idx) => {
+        addMenuButton(micMenu, d.label || `Micrófono ${idx + 1}`, appSettings.micDeviceId === d.deviceId, () => {
+          appSettings.micDeviceId = d.deviceId;
+          saveAppSettings();
+          if (els.cfgMicSelect) els.cfgMicSelect.value = d.deviceId;
+          switchLocalAudioDeviceIfLive();
+        });
+      });
+      if (speakers.length > 0 && "setSinkId" in HTMLMediaElement.prototype) {
+        const sep = document.createElement("div");
+        sep.className = "dock-menu-sep";
+        micMenu.appendChild(sep);
+        addMenuHeading(micMenu, "🔊 Altavoces");
+        addMenuButton(micMenu, "Predeterminado del sistema", !appSettings.speakerDeviceId, () => {
+          appSettings.speakerDeviceId = "";
+          saveAppSettings();
+          if (els.cfgSpeakerSelect) els.cfgSpeakerSelect.value = "";
+          applyVisualAndScreenSettings();
+        });
+        speakers.forEach((d, idx) => {
+          addMenuButton(micMenu, d.label || `Salida ${idx + 1}`, appSettings.speakerDeviceId === d.deviceId, () => {
+            appSettings.speakerDeviceId = d.deviceId;
+            saveAppSettings();
+            if (els.cfgSpeakerSelect) els.cfgSpeakerSelect.value = d.deviceId;
+            applyVisualAndScreenSettings();
+          });
+        });
+      }
+    } catch (_) {
+      addMenuHeading(micMenu, "No se pudieron listar dispositivos");
+    }
+    micMenu.classList.remove("hidden");
+    micQuickBtn.setAttribute("aria-expanded", "true");
+  });
+
+  camQuickBtn?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const opening = camMenu?.classList.contains("hidden");
+    closeAllDockMenus(opening ? camMenu : null);
+    if (!opening || !camMenu) return;
+    camMenu.innerHTML = "";
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const cams = list.filter((d) => d.kind === "videoinput");
+      addMenuHeading(camMenu, "📷 Cámara");
+      addMenuButton(camMenu, "Predeterminada del sistema", !appSettings.camDeviceId, () => {
+        appSettings.camDeviceId = "";
+        saveAppSettings();
+        if (els.cfgCamSelect) els.cfgCamSelect.value = "";
+        switchLocalCameraDeviceIfLive();
+      });
+      cams.forEach((d, idx) => {
+        addMenuButton(camMenu, d.label || `Cámara ${idx + 1}`, appSettings.camDeviceId === d.deviceId, () => {
+          appSettings.camDeviceId = d.deviceId;
+          saveAppSettings();
+          if (els.cfgCamSelect) els.cfgCamSelect.value = d.deviceId;
+          switchLocalCameraDeviceIfLive();
+        });
+      });
+    } catch (_) { }
+    const sep = document.createElement("div");
+    sep.className = "dock-menu-sep";
+    camMenu.appendChild(sep);
+    addMenuHeading(camMenu, "🖼️ Fondo virtual rápido");
+    const bgs = typeof BUILTIN_VIRTUAL_BGS !== "undefined"
+      ? [...BUILTIN_VIRTUAL_BGS, ...(typeof loadCustomVirtualBgs === "function" ? loadCustomVirtualBgs() : [])].slice(0, 8)
+      : [];
+    for (const bg of bgs) {
+      addMenuButton(camMenu, bg.label, (appSettings.camBgEffect || "none") === bg.id, () => {
+        if (typeof selectVirtualBgOption === "function") selectVirtualBgOption(bg.id);
+      });
+    }
+    camMenu.classList.remove("hidden");
+    camQuickBtn.setAttribute("aria-expanded", "true");
+  });
+
+  dockMoreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = dockMorePop?.classList.contains("hidden");
+    closeAllDockMenus(opening ? dockMorePop : null);
+    if (dockMorePop) {
+      dockMorePop.classList.toggle("hidden", !opening);
+      dockMoreBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+  });
+  dockMorePop?.addEventListener("click", (e) => {
+    if (e.target.closest("button")) {
+      closeAllDockMenus();
+      setTimeout(syncGuestDockMoreDot, 50);
+    }
+  });
+
+  chatMeetBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const opening = chatMeetPop?.classList.contains("hidden");
+    closeAllDockMenus(opening ? chatMeetPop : null);
+    if (chatMeetPop) {
+      chatMeetPop.classList.toggle("hidden", !opening);
+      chatMeetBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+  });
+  chatMeetPop?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (e.target.closest("button")) closeAllDockMenus();
+  });
+
+  if (chatEmojiPop && els.chatInput) {
+    const emojis = ["👍", "👏", "❤️", "😂", "🎉", "🙌", "🔥", "✅", "👀", "🤝", "🚀", "💯", "😮", "🙏", "🤔", "💡", "⭐", "😅"];
+    for (const em of emojis) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-emoji-item";
+      btn.textContent = em;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const inp = els.chatInput;
+        const start = typeof inp.selectionStart === "number" ? inp.selectionStart : inp.value.length;
+        const end = typeof inp.selectionEnd === "number" ? inp.selectionEnd : inp.value.length;
+        inp.value = inp.value.slice(0, start) + em + inp.value.slice(end);
+        inp.focus();
+        try { inp.setSelectionRange(start + em.length, start + em.length); } catch (_) { }
+        closeAllDockMenus();
+      };
+      chatEmojiPop.appendChild(btn);
+    }
+  }
+  chatEmojiBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = chatEmojiPop?.classList.contains("hidden");
+    closeAllDockMenus(opening ? chatEmojiPop : null);
+    if (chatEmojiPop) {
+      chatEmojiPop.classList.toggle("hidden", !opening);
+      chatEmojiBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".dock-split, #dockMoreWrap, #chatMeetingWrap, .chat-emoji-wrap")) {
+      closeAllDockMenus();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeAllDockMenus();
+      closePModal();
+    }
+    if ((e.key === "Delete" || e.key === "Backspace") && els.whiteboardCard && els.whiteboardCard.style.display !== "none" && wbSelectedOpId) {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      if (tag !== "input" && tag !== "textarea" && tag !== "select") {
+        e.preventDefault();
+        deleteSelectedWbElement();
+      }
+    }
+  });
+  setInterval(syncGuestDockMoreDot, 900);
+})();
+
+// --- Sticky Swatches, Follow Presenter, Shared Notes & Quick Pulse (Web Portal) ---
+function syncSharedNotesUI(text, by) {
+  latestSharedNotesText = String(text || "");
+  const inp = document.getElementById("sharedNotesInput");
+  const meta = document.getElementById("sharedNotesMeta");
+  const dot = document.getElementById("notesModifiedDot");
+  const canEditNotes = guestAuthMode !== "guest" && canGuestModerate();
+  if (inp) {
+    inp.readOnly = !canEditNotes;
+    if (!inp.matches(":focus") && inp.value !== latestSharedNotesText) inp.value = latestSharedNotesText;
+  }
+  if (meta) {
+    meta.textContent = !canEditNotes
+      ? `Solo lectura${by ? ` · Editado por ${by}` : ""} · Se incluye en Acta (.md)`
+      : `Notas colaborativas${by ? ` · Última edición: ${by}` : ""} · Se incluye en Acta (.md)`;
+  }
+  if (dot) dot.classList.toggle("hidden", !latestSharedNotesText.trim());
+}
+
+function syncGuestPulseBannerUI(pulse) {
+  const banner = document.getElementById("pulseBanner");
+  if (!banner) return;
+  if (!pulse || !pulse.active) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  const votes = pulse.votes || {};
+  let yesN = 0, noN = 0, qN = 0;
+  for (const v of Object.values(votes)) {
+    if (v === "yes") yesN++;
+    else if (v === "no") noN++;
+    else if (v === "q") qN++;
+  }
+  const myVote = selfId ? votes[selfId] : "";
+  banner.innerHTML = "";
+  const titleEl = document.createElement("span");
+  titleEl.style.fontWeight = "600";
+  titleEl.textContent = `⚡ ${pulse.topic || "Pulso rápido"}`;
+  const actions = document.createElement("div");
+  actions.className = "pulse-actions";
+  [
+    ["yes", `👍 Sí (${yesN})`],
+    ["no", `👎 No (${noN})`],
+    ["q", `❓ Duda (${qN})`],
+  ].forEach(([code, lbl]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pulse-btn" + (myVote === code ? " is-voted" : "");
+    b.textContent = lbl;
+    b.onclick = () => {
+      if (!guestPulseState.active) return;
+      if (guestPulseState.votes[selfId] === code) delete guestPulseState.votes[selfId];
+      else guestPulseState.votes[selfId] = code;
+      syncGuestPulseBannerUI(guestPulseState);
+      sendControl({ type: "pulse", from: selfId, name: guestNameValue, modAction: "vote", text: code });
+    };
+    actions.appendChild(b);
+  });
+  if (canGuestModerate()) {
+    const cls = document.createElement("button");
+    cls.type = "button";
+    cls.className = "btn subtle-btn";
+    cls.textContent = "✕ Cerrar";
+    cls.onclick = () => {
+      guestPulseState = { active: false, topic: "", votes: {} };
+      syncGuestPulseBannerUI(guestPulseState);
+      sendControl({ type: "pulse", from: selfId, name: guestNameValue, modAction: "clear" });
+    };
+    actions.appendChild(cls);
+  }
+  banner.append(titleEl, actions);
+  banner.classList.remove("hidden");
+}
+
+(() => {
+  document.querySelectorAll(".wb-sticky-swatch").forEach((sw) => {
+    sw.addEventListener("click", (e) => {
+      e.stopPropagation();
+      wbStickyColor = sw.dataset.stickyColor || "#fef08a";
+      document.querySelectorAll(".wb-sticky-swatch").forEach((b) => b.classList.toggle("active", b === sw));
+    });
+  });
+
+  const btnFollow = document.getElementById("btnWbFollow");
+  if (btnFollow) {
+    btnFollow.classList.toggle("active", Boolean(appSettings.followPresenter));
+    btnFollow.onclick = (e) => {
+      e.stopPropagation();
+      appSettings.followPresenter = !appSettings.followPresenter;
+      saveAppSettings();
+      btnFollow.classList.toggle("active", appSettings.followPresenter);
+      if (els.cfgFollowPresenter) els.cfgFollowPresenter.checked = appSettings.followPresenter;
+      showToast(appSettings.followPresenter ? "🎯 Siguiendo vista del presentador en la pizarra" : "🎯 Vista libre en la pizarra");
+    };
+  }
+
+  const tabChat = document.getElementById("btnTabChatView");
+  const tabNotes = document.getElementById("btnTabNotesView");
+  const tabTasks = document.getElementById("btnTabTasksView");
+  const tabAgenda = document.getElementById("btnTabAgendaView");
+  const chatPane = document.getElementById("chatPaneView");
+  const notesPane = document.getElementById("sharedNotesPaneView");
+  const tasksPane = document.getElementById("tasksPaneView");
+  const agendaPane = document.getElementById("agendaPaneView");
+  const switchChatTabMode = (mode) => {
+    tabChat?.classList.toggle("active", mode === "chat");
+    tabNotes?.classList.toggle("active", mode === "notes");
+    tabTasks?.classList.toggle("active", mode === "tasks");
+    tabAgenda?.classList.toggle("active", mode === "agenda");
+    chatPane?.classList.toggle("hidden", mode !== "chat");
+    notesPane?.classList.toggle("hidden", mode !== "notes");
+    tasksPane?.classList.toggle("hidden", mode !== "tasks");
+    agendaPane?.classList.toggle("hidden", mode !== "agenda");
+    if (els.chatDetails) els.chatDetails.open = true;
+  };
+  tabChat?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("chat"); });
+  tabNotes?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("notes"); });
+  tabTasks?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("tasks"); });
+  tabAgenda?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("agenda"); });
+
+  const notesInp = document.getElementById("sharedNotesInput");
+  notesInp?.addEventListener("input", () => {
+    if (notesInp.readOnly) return;
+    latestSharedNotesText = notesInp.value;
+    document.getElementById("notesModifiedDot")?.classList.toggle("hidden", !latestSharedNotesText.trim());
+    clearTimeout(sharedNotesSaveTimer);
+    sharedNotesSaveTimer = setTimeout(() => {
+      sendControl({ type: "shared-notes", from: selfId, name: guestNameValue, text: notesInp.value });
+    }, 280);
+  });
+  document.getElementById("btnDownloadNotes")?.addEventListener("click", () => {
+    const txt = (notesInp?.value || latestSharedNotesText || "").trim();
+    if (!txt) { showToast("Aún no hay notas escritas"); return; }
+    const blob = new Blob([`# Notas de la reunión — Izeri\n\n${txt}\n`], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = `notas-izeri.md`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 6000);
+  });
+
+  document.getElementById("btnStartPulse")?.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!canGuestModerate()) return;
+    guestPulseState = { active: true, topic: "¿De acuerdo / cómo vamos?", votes: {} };
+    syncGuestPulseBannerUI(guestPulseState);
+    sendControl({ type: "pulse", from: selfId, name: guestNameValue, modAction: "start", text: guestPulseState.topic });
+  });
+})();
+
+// --- 6 Meeting Tools (Web Portal): Controlled Mic, Action Items, Agenda, Roulette, Focus Mode & Breakouts ---
+function canGuestUnmuteMic() {
+  if (!guestControlledMic || canGuestModerate()) return true;
+  return Boolean(selfId && guestAllowedSpeakers.has(selfId));
+}
+
+function enforceGuestControlledMicLocal(revoked = false) {
+  if (!canGuestUnmuteMic() || revoked) {
+    const aTrack = localStream?.getAudioTracks()[0];
+    if (aTrack && aTrack.enabled) {
+      aTrack.enabled = false;
+      syncLocalMediaUI();
+    }
+  }
+}
+
+function renderGuestHandQueueBanner(ordered) {
+  const qBanner = document.getElementById("handQueueBanner");
+  if (!qBanner) return;
+  if (!Array.isArray(ordered) || ordered.length === 0) {
+    qBanner.classList.add("hidden");
+    qBanner.innerHTML = "";
+    return;
+  }
+  qBanner.innerHTML = "";
+  const title = document.createElement("span");
+  title.textContent = "✋ Orden de turnos:";
+  qBanner.appendChild(title);
+  ordered.forEach((pid, idx) => {
+    const chip = document.createElement("span");
+    chip.className = "hand-queue-chip";
+    const nm = pid === selfId ? `${guestNameValue || "Tú"} (Tú)` : getRemoteDisplayName(pid);
+    chip.appendChild(document.createTextNode(`#${idx + 1} ${nm}`));
+    if (canGuestModerate()) {
+      if (guestControlledMic && pid !== selfId) {
+        const canSpeak = guestAllowedSpeakers.has(pid);
+        const sp = document.createElement("button");
+        sp.type = "button";
+        sp.className = "btn subtle-btn";
+        sp.style.cssText = "padding:0 5px;font-size:0.7rem;min-height:18px";
+        sp.textContent = canSpeak ? "🔇" : "🎤";
+        sp.title = canSpeak ? `Quitar palabra a ${nm}` : `Dar palabra a ${nm}`;
+        sp.onclick = () => {
+          const act = canSpeak ? "revoke-speak" : "allow-speak";
+          if (act === "allow-speak") guestAllowedSpeakers.add(pid);
+          else guestAllowedSpeakers.delete(pid);
+          syncRaisedHandsUI();
+          sendControl({ type: "moderate", from: selfId, name: guestNameValue, modAction: act, targetId: pid });
+        };
+        chip.appendChild(sp);
+      }
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "btn subtle-btn";
+      rm.style.cssText = "padding:0 5px;font-size:0.7rem;min-height:18px";
+      rm.textContent = "✕";
+      rm.title = `Bajar mano de ${nm}`;
+      rm.onclick = () => {
+        raisedHandPeers.delete(pid);
+        syncRaisedHandsUI();
+        sendControl({ type: "moderate", from: selfId, modAction: "lower-hand", targetId: pid });
+      };
+      chip.appendChild(rm);
+    }
+    qBanner.appendChild(chip);
+  });
+  qBanner.classList.remove("hidden");
+}
+
+function toggleGuestFocusMode(explicit) {
+  focusModeEnabled = typeof explicit === "boolean" ? explicit : !focusModeEnabled;
+  document.body.classList.toggle("focus-mode", focusModeEnabled);
+  document.getElementById("focusBadge")?.classList.toggle("hidden", !focusModeEnabled);
+  const btn = document.getElementById("btnFocusMode");
+  const lbl = document.getElementById("btnFocusModeLabel");
+  if (btn) btn.classList.toggle("is-active", focusModeEnabled);
+  if (lbl) lbl.textContent = focusModeEnabled ? "Salir enfoque" : "Enfoque";
+  showToast(focusModeEnabled ? "🔕 Modo Enfoque activo: avisos y burbujas silenciados (F)" : "🔔 Modo Enfoque desactivado", true);
+}
+
+function applyGuestActionItemMessage(cm) {
+  const act = cm.modAction;
+  if (act === "sync") {
+    guestActionItems = Array.isArray(cm.actionItems) ? [...cm.actionItems] : [];
+  } else if (act === "add") {
+    const clean = String(cm.text || "").trim().slice(0, 280);
+    if (!clean) return;
+    guestActionItems.push({ id: cm.id || `act-${Date.now()}`, text: clean, assignee: String(cm.targetId || ""), done: false, by: cm.name || "" });
+  } else if (act === "toggle") {
+    guestActionItems = guestActionItems.map((it) => (it.id === cm.id ? { ...it, done: typeof cm.enabled === "boolean" ? cm.enabled : !it.done } : it));
+  } else if (act === "delete") {
+    guestActionItems = guestActionItems.filter((it) => it.id !== cm.id);
+  }
+  syncGuestActionItemsUI(guestActionItems);
+}
+
+function syncGuestActionItemsUI(items) {
+  const canEdit = guestAuthMode !== "guest" && canGuestModerate();
+  const list = Array.isArray(items) ? items : [];
+  const pendingCount = list.filter((it) => !it.done).length;
+  const badge = document.getElementById("tasksCountBadge");
+  if (badge) {
+    badge.textContent = String(pendingCount);
+    badge.style.display = pendingCount > 0 ? "inline-flex" : "none";
+  }
+  const meta = document.getElementById("tasksMeta");
+  if (meta) {
+    meta.textContent = canEdit
+      ? "Acuerdos y responsables · Se incluyen en el Acta (.md)"
+      : "Solo lectura · Acuerdos definidos por Host/Moderadores";
+  }
+  document.getElementById("tasksComposer")?.classList.toggle("hidden", !canEdit);
+
+  const sel = document.getElementById("taskAssigneeSelect");
+  if (sel && !sel.matches(":focus")) {
+    const prev = sel.value;
+    const names = [guestNameValue || "Tú", ...Array.from(peerNames.values()).filter(Boolean)];
+    sel.innerHTML = `<option value="">Sin asignar</option>`;
+    for (const nm of Array.from(new Set(names))) {
+      const opt = document.createElement("option");
+      opt.value = nm; opt.textContent = nm;
+      sel.appendChild(opt);
+    }
+    if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  const box = document.getElementById("tasksList");
+  if (!box) return;
+  if (list.length === 0) {
+    box.innerHTML = `<div class="list-empty">Sin acuerdos registrados todavía.</div>`;
+    return;
+  }
+  box.innerHTML = "";
+  for (const it of list) {
+    const row = document.createElement("div");
+    row.className = "meeting-item-row" + (it.done ? " is-done" : "");
+    const main = document.createElement("label");
+    main.className = "meeting-item-main";
+    const chk = document.createElement("input");
+    chk.type = "checkbox"; chk.checked = Boolean(it.done); chk.disabled = !canEdit;
+    chk.onchange = () => {
+      const cm = { type: "action-item", from: selfId, name: guestNameValue, modAction: "toggle", id: it.id, enabled: chk.checked };
+      applyGuestActionItemMessage(cm);
+      sendControl(cm);
+    };
+    const txt = document.createElement("span");
+    txt.className = "meeting-item-title"; txt.textContent = it.text; txt.title = it.text;
+    main.append(chk, txt); row.appendChild(main);
+
+    const actions = document.createElement("div");
+    actions.className = "meeting-item-actions";
+    if (it.assignee) {
+      const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = `👤 ${it.assignee}`;
+      actions.appendChild(tag);
+    }
+    if (canEdit) {
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "btn subtle-btn";
+      del.style.cssText = "padding:2px 6px;font-size:0.74rem"; del.textContent = "🗑️";
+      del.onclick = () => {
+        const cm = { type: "action-item", from: selfId, name: guestNameValue, modAction: "delete", id: it.id };
+        applyGuestActionItemMessage(cm);
+        sendControl(cm);
+      };
+      actions.appendChild(del);
+    }
+    row.appendChild(actions); box.appendChild(row);
+  }
+}
+
+function applyGuestAgendaMessage(cm) {
+  const act = cm.modAction;
+  if (act === "sync") {
+    guestAgendaItems = Array.isArray(cm.agenda) ? [...cm.agenda] : [];
+  } else if (act === "add") {
+    const clean = String(cm.text || "").trim().slice(0, 160);
+    if (!clean) return;
+    const hasActive = guestAgendaItems.some((a) => a.status === "active");
+    guestAgendaItems.push({ id: cm.id || `ag-${Date.now()}`, title: clean, minutes: Number(cm.durationSec || 0), status: hasActive ? "pending" : "active" });
+  } else if (act === "activate") {
+    guestAgendaItems = guestAgendaItems.map((a) => (a.id === cm.id ? { ...a, status: "active" } : (a.status === "active" ? { ...a, status: "done" } : a)));
+  } else if (act === "next") {
+    const curIdx = guestAgendaItems.findIndex((a) => a.status === "active");
+    if (curIdx >= 0) guestAgendaItems[curIdx].status = "done";
+    const nextIdx = guestAgendaItems.findIndex((a, i) => i > curIdx && a.status !== "done");
+    if (nextIdx >= 0) guestAgendaItems[nextIdx].status = "active";
+  } else if (act === "done") {
+    guestAgendaItems = guestAgendaItems.map((a) => (a.id === cm.id ? { ...a, status: a.status === "done" ? "pending" : "done" } : a));
+  } else if (act === "delete") {
+    guestAgendaItems = guestAgendaItems.filter((a) => a.id !== cm.id);
+  }
+  syncGuestAgendaUI(guestAgendaItems);
+}
+
+function syncGuestAgendaUI(items) {
+  const canEdit = guestAuthMode !== "guest" && canGuestModerate();
+  const list = Array.isArray(items) ? items : [];
+  document.getElementById("agendaModifiedDot")?.classList.toggle("hidden", list.length === 0);
+  document.getElementById("agendaComposer")?.classList.toggle("hidden", !canEdit);
+  const nextBtn = document.getElementById("btnNextAgenda");
+  if (nextBtn) nextBtn.style.display = canEdit && list.length > 0 ? "inline-flex" : "none";
+  const meta = document.getElementById("agendaMeta");
+  if (meta) meta.textContent = canEdit ? "Orden del día sincronizado" : "Orden del día (solo lectura)";
+
+  const activeItem = list.find((a) => a.status === "active");
+  const banner = document.getElementById("agendaNowBanner");
+  if (banner) {
+    if (!activeItem) {
+      banner.classList.add("hidden"); banner.innerHTML = "";
+    } else {
+      banner.innerHTML = "";
+      const txt = document.createElement("span");
+      txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}`;
+      banner.appendChild(txt);
+      if (canEdit) {
+        const b = document.createElement("button"); b.type = "button"; b.className = "btn subtle-btn"; b.textContent = "⏭️ Siguiente";
+        b.onclick = () => {
+          const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
+          applyGuestAgendaMessage(cm); sendControl(cm);
+        };
+        banner.appendChild(b);
+      }
+      banner.classList.remove("hidden");
+    }
+  }
+
+  const box = document.getElementById("agendaList");
+  if (!box) return;
+  if (list.length === 0) {
+    box.innerHTML = `<div class="list-empty">Aún no hay temas en la agenda.</div>`;
+    return;
+  }
+  box.innerHTML = "";
+  for (const a of list) {
+    const row = document.createElement("div");
+    row.className = "meeting-item-row" + (a.status === "active" ? " is-active" : (a.status === "done" ? " is-done" : ""));
+    const main = document.createElement("div"); main.className = "meeting-item-main";
+    const icon = document.createElement("span"); icon.textContent = a.status === "active" ? "▶" : (a.status === "done" ? "✅" : "⏳");
+    const titleEl = document.createElement("span"); titleEl.className = "meeting-item-title"; titleEl.textContent = a.title; titleEl.title = a.title;
+    main.append(icon, titleEl); row.appendChild(main);
+    const actions = document.createElement("div"); actions.className = "meeting-item-actions";
+    if (a.minutes > 0) { const mTag = document.createElement("span"); mTag.className = "tag"; mTag.textContent = `${a.minutes}m`; actions.appendChild(mTag); }
+    if (canEdit) {
+      if (a.status !== "active") {
+        const pb = document.createElement("button"); pb.type = "button"; pb.className = "btn subtle-btn";
+        pb.style.cssText = "padding:2px 6px;font-size:0.74rem"; pb.textContent = "▶";
+        pb.onclick = () => { const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "activate", id: a.id }; applyGuestAgendaMessage(cm); sendControl(cm); };
+        actions.appendChild(pb);
+      }
+      const db = document.createElement("button"); db.type = "button"; db.className = "btn subtle-btn";
+      db.style.cssText = "padding:2px 6px;font-size:0.74rem"; db.textContent = "✓";
+      db.onclick = () => { const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "done", id: a.id }; applyGuestAgendaMessage(cm); sendControl(cm); };
+      const rb = document.createElement("button"); rb.type = "button"; rb.className = "btn subtle-btn";
+      rb.style.cssText = "padding:2px 6px;font-size:0.74rem"; rb.textContent = "🗑️";
+      rb.onclick = () => { const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "delete", id: a.id }; applyGuestAgendaMessage(cm); sendControl(cm); };
+      actions.append(db, rb);
+    }
+    row.appendChild(actions); box.appendChild(row);
+  }
+}
+
+function spinGuestRouletteLocal() {
+  if (!canGuestModerate()) return;
+  const pool = [
+    { id: selfId, name: guestNameValue || "Tú" },
+    ...Array.from(peerNames.entries()).filter(([id]) => id && id !== selfId).map(([id, name]) => ({ id, name: name || id })),
+  ].filter((x) => x.id);
+  if (pool.length === 0) return;
+  let candidates = pool.filter((x) => !guestRouletteSpokenIds.has(x.id));
+  if (candidates.length === 0) {
+    guestRouletteSpokenIds.clear(); candidates = pool;
+    showToast("🎲 Nueva ronda: todos ya participaron", true);
+  }
+  const pick = candidates[Math.floor(Math.random() * candidates.length)];
+  guestRouletteSpokenIds.add(pick.id);
+  const remaining = Math.max(0, candidates.length - 1);
+  guestRouletteState = { active: true, winnerId: pick.id, winnerName: pick.name, remaining, by: guestNameValue };
+  syncGuestRouletteBannerUI(guestRouletteState);
+  sendControl({ type: "roulette", from: selfId, modAction: "spin", targetId: pick.id, name: pick.name, durationSec: remaining, text: guestNameValue, roulette: guestRouletteState });
+}
+
+function syncGuestRouletteBannerUI(r) {
+  const banner = document.getElementById("rouletteBanner");
+  document.querySelectorAll(".video-card.roulette-winner").forEach((c) => c.classList.remove("roulette-winner"));
+  if (!banner) return;
+  if (!r || !r.active) { banner.classList.add("hidden"); banner.innerHTML = ""; return; }
+  if (r.winnerId === selfId) els.localCard?.classList.add("roulette-winner");
+  else remoteCards.get(r.winnerId)?.card?.classList.add("roulette-winner");
+
+  banner.innerHTML = "";
+  const txt = document.createElement("span");
+  txt.innerHTML = `🎯 <strong>¿Quién sigue?:</strong> ${escapeHtml(r.winnerName || "Participante")} <span class="tag">Faltan ${Number(r.remaining || 0)}</span>`;
+  banner.appendChild(txt);
+  if (canGuestModerate()) {
+    const acts = document.createElement("div"); acts.className = "pulse-actions";
+    const again = document.createElement("button"); again.type = "button"; again.className = "btn subtle-btn"; again.textContent = "🎲 Siguiente";
+    again.onclick = spinGuestRouletteLocal;
+    const clr = document.createElement("button"); clr.type = "button"; clr.className = "btn subtle-btn"; clr.textContent = "✕ Cerrar";
+    clr.onclick = () => { guestRouletteState = { active: false }; syncGuestRouletteBannerUI(guestRouletteState); sendControl({ type: "roulette", from: selfId, modAction: "clear" }); };
+    acts.append(again, clr); banner.appendChild(acts);
+  }
+  banner.classList.remove("hidden");
+}
+
+function generateGuestShortCode() {
+  const alpha = "abcdefghjkmnpqrstuvwxyz23456789";
+  let out = "";
+  for (let i = 0; i < 12; i++) {
+    if (i === 4 || i === 8) out += "-";
+    out += alpha[Math.floor(Math.random() * alpha.length)];
+  }
+  return out;
+}
+
+function syncGuestBreakoutBannerUI(br) {
+  const banner = document.getElementById("breakoutBanner");
+  const recallBtn = document.getElementById("btnRecallBreakouts");
+  if (recallBtn) recallBtn.disabled = !br || !br.active;
+  if (!banner) return;
+  if (!br || !br.active || !Array.isArray(br.rooms) || br.rooms.length === 0) {
+    banner.classList.add("hidden"); banner.innerHTML = ""; return;
+  }
+  const base = `${location.origin}${location.pathname}`;
+  banner.innerHTML = "";
+  const title = document.createElement("span");
+  title.innerHTML = `🚪 <strong>Sub-salas activas</strong>${br.mainCode ? ` <span class="tag">Principal: ${escapeHtml(br.mainCode)}</span>` : ""}`;
+  const row = document.createElement("div"); row.className = "breakout-rooms-row";
+  for (const r of br.rooms) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "pulse-btn";
+    b.textContent = `🚪 ${r.name || r.code}`;
+    b.title = `Abrir ${r.name || "sub-sala"} en nueva pestaña (${r.code})`;
+    b.onclick = () => {
+      window.open(`${base}#code=${encodeURIComponent(r.code)}`, "_blank", "noopener");
+      showToast(`🚪 Abriendo "${r.name || r.code}". Esta pestaña permanece conectada a la sala principal.`, true);
+    };
+    row.appendChild(b);
+  }
+  const copyAll = document.createElement("button"); copyAll.type = "button"; copyAll.className = "btn subtle-btn"; copyAll.textContent = "📋 Copiar enlaces";
+  copyAll.onclick = async () => {
+    const lines = br.rooms.map((r) => `• ${r.name}: ${base}#code=${encodeURIComponent(r.code)}`);
+    if (br.mainCode) lines.push(`🏠 Sala principal: ${base}#code=${encodeURIComponent(br.mainCode)}`);
+    await navigator.clipboard.writeText(lines.join("\n"));
+    showToast("🔗 Enlaces de sub-salas copiados", true);
+  };
+  row.appendChild(copyAll);
+  if (canGuestModerate()) {
+    const recall = document.createElement("button"); recall.type = "button"; recall.className = "btn subtle-btn"; recall.textContent = "📣 Llamar a todos";
+    recall.onclick = () => {
+      guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
+      syncGuestBreakoutBannerUI(guestBreakoutState);
+      sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "recall" });
+      showToast("📣 Sub-salas cerradas: se avisó a todos regresar", true);
+    };
+    row.appendChild(recall);
+  }
+  banner.append(title, row); banner.classList.remove("hidden");
+}
+
+(() => {
+  document.getElementById("btnControlledMic")?.addEventListener("click", () => {
+    if (!canGuestModerate()) return;
+    guestControlledMic = !guestControlledMic;
+    if (!guestControlledMic) guestAllowedSpeakers.clear();
+    syncGuestModerationUI();
+    syncRaisedHandsUI();
+    sendControl({ type: "moderate", from: selfId, name: guestNameValue, modAction: "controlled-mic", enabled: guestControlledMic });
+  });
+
+  document.getElementById("btnFocusMode")?.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    toggleGuestFocusMode();
+  });
+
+  const addTask = () => {
+    if (guestAuthMode === "guest" || !canGuestModerate()) return;
+    const inp = document.getElementById("taskInput");
+    const sel = document.getElementById("taskAssigneeSelect");
+    const text = (inp?.value || "").trim();
+    if (!text) return;
+    const cm = { type: "action-item", from: selfId, name: guestNameValue, modAction: "add", id: `act-${Date.now()}-${Math.floor(Math.random() * 999)}`, text, targetId: sel?.value || "" };
+    applyGuestActionItemMessage(cm);
+    sendControl(cm);
+    if (inp) inp.value = "";
+  };
+  document.getElementById("btnAddTask")?.addEventListener("click", addTask);
+  document.getElementById("taskInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTask(); } });
+
+  const addAgenda = () => {
+    if (guestAuthMode === "guest" || !canGuestModerate()) return;
+    const inp = document.getElementById("agendaTitleInput");
+    const minsInp = document.getElementById("agendaMinutesInput");
+    const title = (inp?.value || "").trim();
+    if (!title) return;
+    const mins = Math.max(0, Math.min(180, parseInt(minsInp?.value || "10", 10) || 0));
+    const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "add", id: `ag-${Date.now()}-${Math.floor(Math.random() * 999)}`, text: title, durationSec: mins };
+    applyGuestAgendaMessage(cm);
+    sendControl(cm);
+    if (inp) inp.value = "";
+  };
+  const stepAgendaMins = (delta) => {
+    const minsInp = document.getElementById("agendaMinutesInput");
+    if (!minsInp) return;
+    let v = parseInt(minsInp.value || "10", 10);
+    if (!Number.isFinite(v)) v = 10;
+    minsInp.value = String(Math.max(0, Math.min(180, v + delta)));
+  };
+  document.getElementById("btnAgendaMinMinus")?.addEventListener("click", () => stepAgendaMins(-1));
+  document.getElementById("btnAgendaMinPlus")?.addEventListener("click", () => stepAgendaMins(1));
+  document.getElementById("btnAddAgenda")?.addEventListener("click", addAgenda);
+  document.getElementById("agendaTitleInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAgenda(); } });
+  document.getElementById("btnNextAgenda")?.addEventListener("click", () => {
+    if (guestAuthMode === "guest" || !canGuestModerate()) return;
+    const cm = { type: "agenda", from: selfId, name: guestNameValue, modAction: "next" };
+    applyGuestAgendaMessage(cm);
+    sendControl(cm);
+  });
+
+  document.getElementById("btnStartRoulette")?.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    spinGuestRouletteLocal();
+  });
+
+  const bModal = document.getElementById("breakoutModal");
+  document.getElementById("btnOpenBreakouts")?.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!canGuestModerate()) { showToast("Solo Host o Moderadores pueden abrir sub-salas", true); return; }
+    const notice = document.getElementById("breakoutNotice");
+    const mainCode = (els.shortCodeIn?.value || "").trim();
+    if (notice) notice.textContent = mainCode ? `Código principal: ${mainCode}` : "Se abrirán sub-salas con enlaces directos compartidos.";
+    bModal?.classList.remove("hidden");
+  });
+  document.getElementById("btnCloseBreakoutModal")?.addEventListener("click", () => bModal?.classList.add("hidden"));
+  bModal?.addEventListener("click", (e) => { if (e.target === bModal) bModal.classList.add("hidden"); });
+
+  document.getElementById("btnLaunchBreakouts")?.addEventListener("click", () => {
+    if (!canGuestModerate()) return;
+    const mainCode = (els.shortCodeIn?.value || "").trim();
+    const count = Math.max(2, Math.min(4, parseInt(document.getElementById("breakoutCountSelect")?.value || "2", 10) || 2));
+    const customNames = (document.getElementById("breakoutNamesInput")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const rooms = [];
+    for (let i = 0; i < count; i++) rooms.push({ name: customNames[i] || `Grupo ${i + 1}`, code: generateGuestShortCode() });
+    guestBreakoutState = { active: true, mainCode, rooms, by: guestNameValue };
+    syncGuestBreakoutBannerUI(guestBreakoutState);
+    sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "open", breakouts: guestBreakoutState });
+    bModal?.classList.add("hidden");
+    showToast(`🚪 ${rooms.length} sub-salas creadas y compartidas con la sala`, true);
+  });
+
+  document.getElementById("btnRecallBreakouts")?.addEventListener("click", () => {
+    if (!canGuestModerate()) return;
+    guestBreakoutState = { active: false, mainCode: guestBreakoutState.mainCode || "", rooms: [] };
+    syncGuestBreakoutBannerUI(guestBreakoutState);
+    sendControl({ type: "breakouts", from: selfId, name: guestNameValue, modAction: "recall" });
+    bModal?.classList.add("hidden");
+    showToast("📣 Sub-salas cerradas: regresando todos a la principal", true);
+  });
+})();
