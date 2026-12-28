@@ -1939,14 +1939,28 @@ function attachRemoteScreen(ownerId, track) {
     };
     return;
   }
+  if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
   entry.stream = new MediaStream([track]);
   entry.video.srcObject = entry.stream;
-  entry.video.onloadedmetadata = () => entry.video.play().catch(() => { });
-  entry.video.play().catch(() => { });
+  const playScreen = () => { entry.video.play().catch(() => { }); };
+  entry.video.onloadedmetadata = playScreen;
+  entry.video.oncanplay = playScreen;
+  playScreen();
   track.onunmute = () => {
     entry.video.srcObject = entry.stream;
-    entry.video.play().catch(() => { });
+    playScreen();
   };
+  let kfTries = 0;
+  entry.kfTimer = setInterval(() => {
+    if (!entry.video.isConnected || entry.video.videoWidth > 0 || kfTries >= 12) {
+      clearInterval(entry.kfTimer);
+      entry.kfTimer = null;
+      return;
+    }
+    kfTries += 1;
+    playScreen();
+    sendControl({ type: "request-keyframe", from: selfId, targetId: ownerId });
+  }, 1500);
   track.onended = () => removeRemoteScreen(ownerId);
   if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
 }
@@ -1954,6 +1968,7 @@ function attachRemoteScreen(ownerId, track) {
 function removeRemoteScreen(ownerId) {
   const entry = remoteScreens.get(ownerId);
   if (entry) {
+    if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
     if (pinnedCardEl === entry.card) pinnedCardEl = null;
     entry.card.remove();
     remoteScreens.delete(ownerId);
@@ -2392,6 +2407,8 @@ els.btnScreen.onclick = async () => {
         const caps = RTCRtpSender.getCapabilities("video")?.codecs || [];
         const preferred = caps.filter((c) => /vp8/i.test(c.mimeType)).concat(
           caps.filter((c) => /h264/i.test(c.mimeType) && /42e01f|42001f/i.test(c.sdpFmtpLine || ""))
+        ).concat(
+          caps.filter((c) => /rtx/i.test(c.mimeType))
         );
         if (preferred.length > 0) {
           try { screenTrans.setCodecPreferences(preferred); } catch (_) { }
@@ -2842,6 +2859,10 @@ function refreshStageLayout() {
       wbLastFeaturedState = wbIsFeatured;
       setWhiteboardToolsCollapsed(!wbIsFeatured);
     }
+  }
+  const bpmnCardEl = document.getElementById("bpmnCard");
+  if (bpmnCardEl && bpmnCardEl.style.display !== "none" && bpmnController?.syncFeaturedLayout) {
+    bpmnController.syncFeaturedLayout(bpmnCardEl.classList.contains("is-featured"));
   }
 }
 
@@ -7125,9 +7146,10 @@ function syncGuestDockMoreDot() {
   const dot = document.getElementById("dockMoreDot");
   if (!dot) return;
   const wbOn = els.whiteboardCard && els.whiteboardCard.style.display !== "none";
+  const bpmnOn = Boolean(bpmnController?.isOpen?.());
   const capOn = typeof captionsEnabled !== "undefined" && !!captionsEnabled;
   const recOn = typeof isRecordingActive !== "undefined" && !!isRecordingActive;
-  dot.classList.toggle("hidden", !(wbOn || capOn || recOn));
+  dot.classList.toggle("hidden", !(wbOn || bpmnOn || capOn || recOn));
 }
 
 function renderGuestParticipantsModal(force = false) {
@@ -7559,6 +7581,10 @@ function syncSharedNotesUI(notesList, legacyText, by) {
 function syncGuestPulseBannerUI(pulse) {
   const banner = document.getElementById("pulseBanner");
   if (!banner) return;
+  const canMod = canGuestModerate();
+  const pulseKey = JSON.stringify({ pulse: pulse || null, selfId: selfId || "", canMod });
+  if (banner.dataset.renderKey === pulseKey) return;
+  banner.dataset.renderKey = pulseKey;
   if (!pulse || !pulse.active) {
     banner.classList.add("hidden");
     banner.innerHTML = "";
@@ -7587,7 +7613,9 @@ function syncGuestPulseBannerUI(pulse) {
     b.type = "button";
     b.className = "pulse-btn" + (myVote === code ? " is-voted" : "");
     b.textContent = lbl;
-    b.onclick = () => {
+    b.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       if (!guestPulseState.active) return;
       if (guestPulseState.votes[selfId] === code) delete guestPulseState.votes[selfId];
       else guestPulseState.votes[selfId] = code;
@@ -7596,12 +7624,14 @@ function syncGuestPulseBannerUI(pulse) {
     };
     actions.appendChild(b);
   });
-  if (canGuestModerate()) {
+  if (canMod) {
     const cls = document.createElement("button");
     cls.type = "button";
     cls.className = "btn subtle-btn";
     cls.textContent = "✕ Cerrar";
-    cls.onclick = () => {
+    cls.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       guestPulseState = { active: false, topic: "", votes: {} };
       syncGuestPulseBannerUI(guestPulseState);
       sendControl({ type: "pulse", from: selfId, name: guestNameValue, modAction: "clear" });
@@ -8542,6 +8572,17 @@ bpmnController = typeof window.initBpmnModeler === "function"
       canEdit: () => guestAuthMode !== "guest" && canGuestModerate(),
       sendSync: (jsonStr) => sendControl({ type: "bpmn", from: selfId, name: guestNameValue, text: jsonStr }),
       notify: (msg) => showToast(msg, true),
+      onVisibilityChange: (visible, card) => {
+        if (visible) pinnedCardEl = card;
+        else if (pinnedCardEl === card) pinnedCardEl = null;
+        document.getElementById("btnOpenBpmn")?.classList.toggle("is-sharing", visible);
+        refreshStageLayout();
+        syncGuestDockMoreDot();
+      },
+      onRequestFeature: (card) => {
+        pinnedCardEl = card;
+        refreshStageLayout();
+      },
     })
   : null;
-document.getElementById("btnOpenBpmn")?.addEventListener("click", () => bpmnController?.open());
+document.getElementById("btnOpenBpmn")?.addEventListener("click", () => bpmnController?.toggle?.());

@@ -443,12 +443,17 @@
     const sendSync = (jsonStr) => adapter.sendSync?.(jsonStr);
     const notify = (msg) => adapter.notify?.(msg);
 
-    const modal = document.getElementById("bpmnModal");
+    const card = document.getElementById("bpmnCard");
     const svg = document.getElementById("bpmnSvg");
     const procNameIn = document.getElementById("bpmnProcessName");
     const modeBadge = document.getElementById("bpmnModeBadge");
     const tplSel = document.getElementById("bpmnTemplateSelect");
     const hintEl = document.getElementById("bpmnStatusHint");
+    const propsPanel = document.getElementById("bpmnPropsPanel");
+    const btnToolsToggle = document.getElementById("btnBpmnToolsToggle");
+    const btnPropsToggle = document.getElementById("btnBpmnPropsToggle");
+    const btnFs = document.getElementById("btnBpmnFs");
+    const btnClose = document.getElementById("btnBpmnClose");
     const propsEmpty = document.getElementById("bpmnPropsEmpty");
     const propsForm = document.getElementById("bpmnPropsForm");
     const pLabel = document.getElementById("bpmnPropLabel");
@@ -456,9 +461,16 @@
     const pDur = document.getElementById("bpmnPropDur");
     const pType = document.getElementById("bpmnPropType");
     const pNotes = document.getElementById("bpmnPropNotes");
-    if (!modal || !svg) return { applyRemote: () => {}, open: () => {}, syncPermissions: () => {} };
+    if (!card || !svg) return { applyRemote: () => {}, open: () => {}, close: () => {}, toggle: () => {}, isOpen: () => false, setToolsCollapsed: () => {}, reset: () => {}, syncPermissions: () => {} };
 
     let model = { title: "Proceso principal", nodes: [], edges: [] };
+    const instanceId = uid("inst");
+    let localSeq = 0;
+    let pendingRemote = null;
+    let userDismissed = false;
+    let toolsCollapsed = false;
+    let lastFeaturedState = null;
+    let propsOpen = false;
     let tool = "select";
     let selected = null; // { kind: "node"|"edge", id }
     let connectFromId = "";
@@ -466,13 +478,45 @@
     let dragState = null;
     const undoStack = [];
 
+    const isOpen = () => card.style.display !== "none";
+    function setToolsCollapsed(collapsed) {
+      toolsCollapsed = Boolean(collapsed);
+      card.classList.toggle("bpmn-tools-collapsed", toolsCollapsed);
+      if (btnToolsToggle) {
+        btnToolsToggle.setAttribute("aria-expanded", toolsCollapsed ? "false" : "true");
+        btnToolsToggle.textContent = toolsCollapsed ? "🛠️ Herramientas ▸" : "🛠️ Herramientas ▾";
+      }
+    }
+    function setPropsOpen(open) {
+      propsOpen = Boolean(open);
+      if (propsPanel) propsPanel.classList.toggle("hidden", !propsOpen);
+      if (btnPropsToggle) {
+        btnPropsToggle.setAttribute("aria-expanded", propsOpen ? "true" : "false");
+        btnPropsToggle.classList.toggle("is-active", propsOpen);
+      }
+    }
+    function setVisible(visible, fromRemote = false) {
+      const next = Boolean(visible);
+      if (!next) lastFeaturedState = null;
+      if (!next && document.fullscreenElement === card) {
+        document.exitFullscreen?.().catch(() => { });
+      }
+      card.style.display = next ? "flex" : "none";
+      if (next) {
+        syncPermissions();
+        render();
+      }
+      adapter.onVisibilityChange?.(next, card, { fromRemote });
+    }
+
     function snapshotUndo() {
       undoStack.push(JSON.stringify(model));
       if (undoStack.length > 40) undoStack.shift();
     }
 
     function commitSync() {
-      sendSync(JSON.stringify(model));
+      localSeq += 1;
+      sendSync(JSON.stringify({ ...model, _author: instanceId, _seq: localSeq }));
     }
 
     function setTool(nextTool) {
@@ -879,10 +923,14 @@
       setTimeout(() => URL.revokeObjectURL(url), 8000);
     }
 
+    const capturePtr = (e) => {
+      try { if (e?.pointerId != null) svg.setPointerCapture?.(e.pointerId); } catch (_) { }
+    };
+
     svg.addEventListener("pointerdown", (e) => {
-      if (e.button === 1 || tool === "pan") {
-        dragState = { mode: "pan", startX: e.clientX, startY: e.clientY, origPanX: panX, origPanY: panY };
-        svg.setPointerCapture?.(e.pointerId);
+      if (e.button === 1 || tool === "pan" || (e.button === 0 && e.shiftKey)) {
+        dragState = { mode: "pan", startX: e.clientX, startY: e.clientY, origPanX: panX, origPanY: panY, pointerId: e.pointerId };
+        capturePtr(e);
         return;
       }
       const resizeId = e.target?.getAttribute?.("data-resize-id");
@@ -891,8 +939,8 @@
         if (!node) return;
         snapshotUndo();
         const pt = clientToSvg(e.clientX, e.clientY);
-        dragState = { mode: "resize", node, startX: pt.x, startY: pt.y, origW: node.w, origH: node.h, moved: false };
-        svg.setPointerCapture?.(e.pointerId);
+        dragState = { mode: "resize", node, startX: pt.x, startY: pt.y, origW: node.w, origH: node.h, moved: false, pointerId: e.pointerId };
+        capturePtr(e);
         return;
       }
 
@@ -953,22 +1001,22 @@
       }
 
       if (nodeId) {
-        selected = { kind: "node", id: nodeId };
-        render();
+        const alreadySel = selected?.kind === "node" && selected.id === nodeId;
         if (canEdit()) {
           const node = model.nodes.find((n) => n.id === nodeId);
           if (node) {
             const pt = clientToSvg(e.clientX, e.clientY);
-            dragState = { mode: "move", node, startX: pt.x, startY: pt.y, origX: node.x, origY: node.y, moved: false };
-            svg.setPointerCapture?.(e.pointerId);
+            dragState = { mode: "move", node, startX: pt.x, startY: pt.y, origX: node.x, origY: node.y, moved: false, pointerId: e.pointerId };
+            capturePtr(e);
           }
         }
+        selected = { kind: "node", id: nodeId };
+        if (!alreadySel) render();
       } else if (edgeId) {
         selected = { kind: "edge", id: edgeId };
         render();
-      } else {
+      } else if (selected) {
         selected = null;
-        dragState = { mode: "pan", startX: e.clientX, startY: e.clientY, origPanX: panX, origPanY: panY };
         render();
       }
     });
@@ -999,18 +1047,30 @@
       }
     });
 
-    const endDrag = () => {
+    const endDrag = (e) => {
       if (!dragState) return;
       const changed = dragState.moved;
+      const pid = dragState.pointerId;
       dragState = null;
-      if (changed) commitSync();
+      try { if (pid != null && svg.hasPointerCapture?.(pid)) svg.releasePointerCapture(pid); } catch (_) { }
+      if (changed) {
+        pendingRemote = null;
+        commitSync();
+      } else if (pendingRemote) {
+        const queued = pendingRemote;
+        pendingRemote = null;
+        applyRemoteModel(queued);
+      }
     };
     svg.addEventListener("pointerup", endDrag);
     svg.addEventListener("pointercancel", endDrag);
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("blur", endDrag);
     svg.addEventListener("dblclick", (e) => {
       if (!canEdit()) return;
       const hasSel = e.target?.closest?.("[data-node-id], [data-edge-id]");
       if (hasSel && pLabel) {
+        setPropsOpen(true);
         pLabel.focus();
         pLabel.select();
       }
@@ -1160,43 +1220,96 @@
       }
     });
 
-    const closeModal = () => modal.classList.add("hidden");
-    document.getElementById("btnCloseBpmnModal")?.addEventListener("click", closeModal);
-    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button, input, select, textarea, .wb-toolbar")) return;
+      if (!card.classList.contains("is-featured")) {
+        adapter.onRequestFeature?.(card);
+      }
+    });
+    btnToolsToggle?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setToolsCollapsed(!toolsCollapsed);
+    });
+    btnPropsToggle?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setPropsOpen(!propsOpen);
+    });
+    btnFs?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (document.fullscreenElement === card) document.exitFullscreen?.().catch(() => { });
+      else card.requestFullscreen?.().catch(() => { });
+    });
+    btnClose?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      userDismissed = true;
+      setVisible(false);
+    });
     document.addEventListener("keydown", (e) => {
-      if (modal.classList.contains("hidden")) return;
+      if (!isOpen()) return;
       const tag = (document.activeElement?.tagName || "").toLowerCase();
       const inField = tag === "input" || tag === "textarea" || tag === "select";
-      if (e.key === "Escape") { closeModal(); return; }
-      if (!inField && (e.key === "Delete" || e.key === "Backspace")) {
+      const insideCard = card.contains(document.activeElement) || e.target === document.body;
+      if (e.key === "Escape" && insideCard) {
+        if (document.fullscreenElement === card) document.exitFullscreen?.().catch(() => { });
+        else { userDismissed = true; setVisible(false); }
+        return;
+      }
+      if (!inField && insideCard && (e.key === "Delete" || e.key === "Backspace")) {
         e.preventDefault();
         deleteSelected();
-      } else if (!inField && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      } else if (!inField && insideCard && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         document.getElementById("btnBpmnUndo")?.click();
       }
     });
 
+    function applyRemoteModel(rawJson) {
+      if (!rawJson) return;
+      try {
+        const parsed = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+        if (parsed && parsed._author === instanceId && Number(parsed._seq || 0) <= localSeq) return;
+        if (dragState) {
+          pendingRemote = rawJson;
+          return;
+        }
+        const next = sanitizeModel(parsed);
+        if (JSON.stringify(next) === JSON.stringify(model)) return;
+        model = next;
+        if (!isOpen() && !userDismissed && (model.nodes.length > 0 || model.edges.length > 0)) {
+          setVisible(true, true);
+        } else if (isOpen()) {
+          render();
+        }
+      } catch (_) { }
+    }
+
     return {
       open() {
-        syncPermissions();
-        modal.classList.remove("hidden");
-        render();
+        userDismissed = false;
+        setVisible(true);
       },
-      applyRemote(rawJson) {
-        if (!rawJson) return;
-        try {
-          const next = sanitizeModel(rawJson);
-          if (JSON.stringify(next) === JSON.stringify(model)) return;
-          model = next;
-          if (!modal.classList.contains("hidden")) render();
-        } catch (_) { }
+      close() {
+        setVisible(false);
       },
+      toggle() {
+        if (isOpen()) { userDismissed = true; setVisible(false); }
+        else { userDismissed = false; setVisible(true); }
+      },
+      isOpen,
+      setToolsCollapsed,
+      syncFeaturedLayout(isFeatured) {
+        if (lastFeaturedState !== isFeatured) {
+          lastFeaturedState = isFeatured;
+          setToolsCollapsed(!isFeatured);
+        }
+      },
+      applyRemote: applyRemoteModel,
       reset() {
         model = { title: "Proceso principal", nodes: [], edges: [] };
         selected = null;
         undoStack.length = 0;
-        if (!modal.classList.contains("hidden")) render();
+        userDismissed = false;
+        setVisible(false);
       },
       syncPermissions,
     };

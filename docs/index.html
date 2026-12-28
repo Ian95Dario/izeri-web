@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=50" />
+  <link rel="stylesheet" href="./guest.css?v=54" />
 </head>
 
 <body>
@@ -253,6 +253,139 @@
           <div class="wb-footer">
             <span id="wbStatusNote">Pizarra colaborativa · Pega imágenes con Ctrl+V</span>
             <span id="wbLockBadge" class="tag host">En vivo</span>
+          </div>
+        </div>
+
+        <div class="video-card screen-card bpmn-card" id="bpmnCard" style="display:none">
+          <div class="wb-toolbar bpmn-toolbar">
+            <div class="wb-topbar">
+              <div class="wb-topbar-left">
+                <span class="wb-topbar-title">🧩 BPMN 2.0</span>
+                <button id="btnBpmnToolsToggle" class="screen-tool-btn wb-tools-toggle" type="button"
+                  aria-expanded="true" title="Mostrar u ocultar herramientas y paleta">🛠️ Herramientas ▾</button>
+                <button id="btnBpmnPropsToggle" class="screen-tool-btn" type="button"
+                  aria-expanded="false" title="Mostrar u ocultar propiedades del elemento">⚙️ Props</button>
+                <input id="bpmnProcessName" class="bpmn-name-in" type="text" maxlength="90" value="Proceso principal"
+                  placeholder="Nombre del proceso..." aria-label="Nombre del proceso" />
+                <span id="bpmnModeBadge" class="tag">Editable</span>
+              </div>
+              <div class="wb-topbar-right bpmn-topbar-actions">
+                <select id="bpmnTemplateSelect" class="wb-select" title="Cargar plantilla de proceso BPMN">
+                  <option value="">📋 Plantillas...</option>
+                  <option value="approval">✅ Aprobación (XOR)</option>
+                  <option value="support">🎧 Carriles (Pools)</option>
+                  <option value="parallel">⚡ Paralelo (AND)</option>
+                </select>
+                <div class="wb-zoom-group">
+                  <button id="btnBpmnZoomOut" class="screen-tool-btn" type="button" title="Alejar">−</button>
+                  <button id="btnBpmnZoomReset" class="screen-tool-btn wb-zoom-reset" type="button"
+                    title="Restablecer zoom">100%</button>
+                  <button id="btnBpmnZoomIn" class="screen-tool-btn" type="button" title="Acercar">+</button>
+                </div>
+                <button id="btnBpmnImport" class="screen-tool-btn" type="button"
+                  title="Importar .bpmn o .json">📤</button>
+                <input id="bpmnFileInput" type="file" accept=".bpmn,.xml,.json" class="hidden" />
+                <button id="btnBpmnExportXml" class="screen-tool-btn" type="button"
+                  title="Descargar BPMN 2.0 XML">.bpmn</button>
+                <button id="btnBpmnExportSvg" class="screen-tool-btn" type="button"
+                  title="Descargar vector SVG">.svg</button>
+                <button id="btnBpmnExportPng" class="screen-tool-btn" type="button"
+                  title="Descargar imagen PNG">.png</button>
+                <button id="btnBpmnExportPdf" class="screen-tool-btn" type="button"
+                  title="Descargar diagrama en PDF">📕 .pdf</button>
+                <button id="btnBpmnFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
+                <button id="btnBpmnClose" class="screen-tool-btn" type="button" title="Cerrar BPMN">✕</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bpmn-workspace">
+            <aside id="bpmnPalette" class="bpmn-palette" aria-label="Paleta de elementos BPMN">
+              <div class="bpmn-palette-group">Herramientas</div>
+              <button class="bpmn-tool-btn active" data-bpmn-tool="select" type="button"
+                title="Seleccionar y mover elementos">🖱️ Seleccionar</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="pan" type="button" title="Mover lienzo">✋ Mover lienzo</button>
+              <div class="bpmn-palette-group">Eventos</div>
+              <button class="bpmn-tool-btn" data-bpmn-tool="startEvent" type="button"
+                title="Evento de inicio (círculo verde)">🟢 Inicio</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="intermediateEvent" type="button"
+                title="Evento intermedio (doble círculo)">🟡 Intermedio</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="endEvent" type="button"
+                title="Evento de fin (círculo rojo)">🔴 Fin</button>
+              <div class="bpmn-palette-group">Actividades</div>
+              <button class="bpmn-tool-btn" data-bpmn-tool="task" type="button" title="Tarea / Actividad">▭ Tarea</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="subprocess" type="button" title="Subproceso (+)">⊞
+                Subproceso</button>
+              <div class="bpmn-palette-group">Compuertas</div>
+              <button class="bpmn-tool-btn" data-bpmn-tool="xorGateway" type="button"
+                title="Compuerta exclusiva (XOR ×)">◇ Decisión (×)</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="andGateway" type="button"
+                title="Compuerta paralela (AND +)">◇ Paralela (+)</button>
+              <div class="bpmn-palette-group">Flujos y Áreas</div>
+              <button class="bpmn-tool-btn" data-bpmn-tool="sequenceFlow" type="button"
+                title="Conectar origen → destino (Flujo de secuencia)">➔ Secuencia</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="messageFlow" type="button"
+                title="Conectar mensaje entre áreas (punteado)">⇢ Mensaje</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="lane" type="button" title="Carril / Pool de rol o área">▤
+                Carril</button>
+              <button class="bpmn-tool-btn" data-bpmn-tool="annotation" type="button" title="Anotación de texto">🗒️
+                Nota</button>
+              <div class="bpmn-palette-actions">
+                <button id="btnBpmnUndo" class="screen-tool-btn" type="button" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
+                <button id="btnBpmnClear" class="screen-tool-btn danger-btn" type="button"
+                  title="Vaciar diagrama">🗑️ Limpiar</button>
+              </div>
+            </aside>
+
+            <div id="bpmnCanvasWrap" class="bpmn-canvas-wrap">
+              <svg id="bpmnSvg" class="bpmn-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+              <div id="bpmnStatusHint" class="bpmn-status-hint">Clic en un elemento o herramienta · Doble clic en
+                nodo/flujo para renombrar · Suprimir para borrar</div>
+            </div>
+
+            <aside id="bpmnPropsPanel" class="bpmn-props-panel hidden" aria-label="Propiedades del elemento">
+              <div class="bpmn-props-title">Propiedades</div>
+              <div id="bpmnPropsEmpty" class="hint" style="margin:0">Selecciona un nodo, carril o conector para editar
+                sus detalles.</div>
+              <div id="bpmnPropsForm" class="stack hidden">
+                <label>Nombre / Etiqueta
+                  <input id="bpmnPropLabel" type="text" maxlength="120" placeholder="Ej. Validar solicitud" />
+                </label>
+                <label id="bpmnPropRoleWrap">Responsable / Rol
+                  <input id="bpmnPropRole" type="text" maxlength="80" placeholder="Ej. Finanzas / Ana" />
+                </label>
+                <label id="bpmnPropDurWrap">Duración estimada
+                  <input id="bpmnPropDur" type="text" maxlength="30" placeholder="Ej. 10 min" />
+                </label>
+                <label id="bpmnPropTypeWrap">Tipo BPMN
+                  <select id="bpmnPropType">
+                    <option value="startEvent">Evento de Inicio</option>
+                    <option value="intermediateEvent">Evento Intermedio</option>
+                    <option value="endEvent">Evento de Fin</option>
+                    <option value="task">Tarea</option>
+                    <option value="subprocess">Subproceso</option>
+                    <option value="xorGateway">Compuerta Exclusiva (×)</option>
+                    <option value="andGateway">Compuerta Paralela (+)</option>
+                    <option value="lane">Carril / Pool</option>
+                    <option value="annotation">Anotación</option>
+                    <option value="sequenceFlow">Flujo de secuencia</option>
+                    <option value="messageFlow">Flujo de mensaje</option>
+                  </select>
+                </label>
+                <label id="bpmnPropNotesWrap">Notas / Regla
+                  <textarea id="bpmnPropNotes" rows="3" maxlength="400"
+                    placeholder="Criterios o condiciones..."></textarea>
+                </label>
+                <div class="saved-room-btn-row">
+                  <button id="btnBpmnDuplicate" class="screen-tool-btn" type="button">⧉ Duplicar</button>
+                  <button id="btnBpmnDelete" class="screen-tool-btn danger-btn" type="button">🗑️ Eliminar</button>
+                </div>
+              </div>
+            </aside>
+          </div>
+          <div class="wb-footer">
+            <span>Modelador BPMN 2.0 en vivo · Sincronizado con la sala</span>
+            <span class="tag host">En vivo</span>
           </div>
         </div>
       </div>
@@ -1176,132 +1309,11 @@
     </div>
   </div>
 
-  <div id="bpmnModal" class="entry-overlay hidden" role="dialog" aria-modal="true"
-    aria-labelledby="bpmnModalTitle">
-    <div class="entry-card bpmn-modal-card">
-      <div class="bpmn-topbar">
-        <div class="bpmn-topbar-left">
-          <h2 id="bpmnModalTitle" style="margin:0;font-size:1rem">🧩 Modelador BPMN 2.0</h2>
-          <input id="bpmnProcessName" type="text" maxlength="90" value="Proceso principal"
-            placeholder="Nombre del proceso..." aria-label="Nombre del proceso" />
-          <span id="bpmnModeBadge" class="tag">Editable</span>
-        </div>
-        <div class="bpmn-topbar-actions">
-          <select id="bpmnTemplateSelect" title="Cargar plantilla de proceso BPMN">
-            <option value="">📋 Plantillas BPMN...</option>
-            <option value="approval">✅ Proceso de aprobación (XOR)</option>
-            <option value="support">🎧 Atención con carriles (Pools)</option>
-            <option value="parallel">⚡ Flujo paralelo (AND)</option>
-          </select>
-          <div class="bpmn-zoom-grp">
-            <button id="btnBpmnZoomOut" class="btn subtle-btn" type="button" title="Alejar">−</button>
-            <button id="btnBpmnZoomReset" class="btn subtle-btn" type="button" title="Restablecer zoom">100%</button>
-            <button id="btnBpmnZoomIn" class="btn subtle-btn" type="button" title="Acercar">+</button>
-          </div>
-          <button id="btnBpmnImport" class="btn subtle-btn" type="button" title="Importar .bpmn o .json">📤
-            Importar</button>
-          <input id="bpmnFileInput" type="file" accept=".bpmn,.xml,.json" class="hidden" />
-          <button id="btnBpmnExportXml" class="btn subtle-btn" type="button" title="Descargar BPMN 2.0 XML">.bpmn</button>
-          <button id="btnBpmnExportSvg" class="btn subtle-btn" type="button" title="Descargar vector SVG">.svg</button>
-          <button id="btnBpmnExportPng" class="btn subtle-btn" type="button" title="Descargar imagen PNG">.png</button>
-          <button id="btnBpmnExportPdf" class="btn primary subtle-btn" type="button"
-            title="Descargar diagrama en PDF">📕 .pdf</button>
-          <button id="btnCloseBpmnModal" class="icon-close-btn" type="button" title="Cerrar">✕</button>
-        </div>
-      </div>
-
-      <div class="bpmn-workspace">
-        <aside id="bpmnPalette" class="bpmn-palette" aria-label="Paleta de elementos BPMN">
-          <div class="bpmn-palette-group">Herramientas</div>
-          <button class="bpmn-tool-btn active" data-bpmn-tool="select" type="button"
-            title="Seleccionar y mover elementos">🖱️ Seleccionar</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="pan" type="button" title="Mover lienzo">✋ Mover lienzo</button>
-          <div class="bpmn-palette-group">Eventos</div>
-          <button class="bpmn-tool-btn" data-bpmn-tool="startEvent" type="button"
-            title="Evento de inicio (círculo verde)">🟢 Inicio</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="intermediateEvent" type="button"
-            title="Evento intermedio (doble círculo)">🟡 Intermedio</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="endEvent" type="button"
-            title="Evento de fin (círculo rojo)">🔴 Fin</button>
-          <div class="bpmn-palette-group">Actividades</div>
-          <button class="bpmn-tool-btn" data-bpmn-tool="task" type="button" title="Tarea / Actividad">▭ Tarea</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="subprocess" type="button" title="Subproceso (+)">⊞
-            Subproceso</button>
-          <div class="bpmn-palette-group">Compuertas</div>
-          <button class="bpmn-tool-btn" data-bpmn-tool="xorGateway" type="button"
-            title="Compuerta exclusiva (XOR ×)">◇ Decisión (×)</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="andGateway" type="button"
-            title="Compuerta paralela (AND +)">◇ Paralela (+)</button>
-          <div class="bpmn-palette-group">Flujos y Áreas</div>
-          <button class="bpmn-tool-btn" data-bpmn-tool="sequenceFlow" type="button"
-            title="Conectar origen → destino (Flujo de secuencia)">➔ Secuencia</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="messageFlow" type="button"
-            title="Conectar mensaje entre áreas (punteado)">⇢ Mensaje</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="lane" type="button" title="Carril / Pool de rol o área">▤
-            Carril</button>
-          <button class="bpmn-tool-btn" data-bpmn-tool="annotation" type="button" title="Anotación de texto">🗒️
-            Nota</button>
-          <div class="bpmn-palette-actions">
-            <button id="btnBpmnUndo" class="btn subtle-btn" type="button" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
-            <button id="btnBpmnClear" class="btn danger-btn subtle-btn" type="button"
-              title="Vaciar diagrama">🗑️ Limpiar</button>
-          </div>
-        </aside>
-
-        <div id="bpmnCanvasWrap" class="bpmn-canvas-wrap">
-          <svg id="bpmnSvg" class="bpmn-svg" xmlns="http://www.w3.org/2000/svg"></svg>
-          <div id="bpmnStatusHint" class="bpmn-status-hint">Clic en un elemento o herramienta · Doble clic en nodo/flujo
-            para renombrar · Suprimir para borrar</div>
-        </div>
-
-        <aside id="bpmnPropsPanel" class="bpmn-props-panel" aria-label="Propiedades del elemento">
-          <div class="bpmn-props-title">Propiedades</div>
-          <div id="bpmnPropsEmpty" class="hint" style="margin:0">Selecciona un nodo, carril o conector para editar sus
-            detalles.</div>
-          <div id="bpmnPropsForm" class="stack hidden">
-            <label>Nombre / Etiqueta
-              <input id="bpmnPropLabel" type="text" maxlength="120" placeholder="Ej. Validar solicitud" />
-            </label>
-            <label id="bpmnPropRoleWrap">Responsable / Rol
-              <input id="bpmnPropRole" type="text" maxlength="80" placeholder="Ej. Finanzas / Ana" />
-            </label>
-            <label id="bpmnPropDurWrap">Duración estimada
-              <input id="bpmnPropDur" type="text" maxlength="30" placeholder="Ej. 10 min" />
-            </label>
-            <label id="bpmnPropTypeWrap">Tipo BPMN
-              <select id="bpmnPropType">
-                <option value="startEvent">Evento de Inicio</option>
-                <option value="intermediateEvent">Evento Intermedio</option>
-                <option value="endEvent">Evento de Fin</option>
-                <option value="task">Tarea</option>
-                <option value="subprocess">Subproceso</option>
-                <option value="xorGateway">Compuerta Exclusiva (×)</option>
-                <option value="andGateway">Compuerta Paralela (+)</option>
-                <option value="lane">Carril / Pool</option>
-                <option value="annotation">Anotación</option>
-                <option value="sequenceFlow">Flujo de secuencia</option>
-                <option value="messageFlow">Flujo de mensaje</option>
-              </select>
-            </label>
-            <label id="bpmnPropNotesWrap">Notas / Regla
-              <textarea id="bpmnPropNotes" rows="3" maxlength="400"
-                placeholder="Criterios o condiciones..."></textarea>
-            </label>
-            <div class="saved-room-btn-row">
-              <button id="btnBpmnDuplicate" class="btn subtle-btn" type="button">⧉ Duplicar</button>
-              <button id="btnBpmnDelete" class="btn danger-btn subtle-btn" type="button">🗑️ Eliminar</button>
-            </div>
-          </div>
-        </aside>
-      </div>
-    </div>
-  </div>
-
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./bpmn.js?v=50"></script>
-  <script src="./guest.js?v=50"></script>
+  <script src="./bpmn.js?v=54"></script>
+  <script src="./guest.js?v=54"></script>
 </body>
 
 </html>
