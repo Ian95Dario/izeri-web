@@ -383,7 +383,8 @@ const els = {
   masterVolumeVal: document.getElementById("masterVolumeVal"),
   btnLeave: document.getElementById("btnLeave"),
   chatMessages: document.getElementById("chatMessages"),
-  chatDetails: document.getElementById("chatDetails"),
+  chatDetails: document.getElementById("dockDetails"),
+  dockDetails: document.getElementById("dockDetails"),
   chatStageBadge: document.getElementById("chatStageBadge"),
   dockSummaryState: document.getElementById("dockSummaryState"),
   chatInput: document.getElementById("chatInput"),
@@ -2072,7 +2073,7 @@ function appendChatMessage(msg) {
     recordMeetingMinute(msg.ts || Date.now(), "chat", isSelf ? "Tú" : (msg.name || msg.from), msg.text);
   }
 
-  if (!isSelf && els.chatDetails && !els.chatDetails.open) {
+  if (!isSelf && (!els.dockDetails?.open || guestDockActiveTab !== "chat")) {
     unreadStageChat += 1;
     if (els.chatStageBadge) {
       els.chatStageBadge.textContent = String(unreadStageChat);
@@ -3098,8 +3099,12 @@ document.getElementById("btnCompactStopShare").onclick = () => els.btnScreen.cli
 function setLayoutMode(mode) {
   currentLayoutMode = mode || "auto";
   localStorage.setItem("pydoit_guest_layout", currentLayoutMode);
-  if (currentLayoutMode === "conversations" && els.chatDetails) {
-    els.chatDetails.open = true;
+  if (currentLayoutMode === "conversations") {
+    guestDockActiveTab = "chat";
+    if (typeof syncGuestDockControlsTabUI === "function") {
+      syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
+    }
+    if (els.dockDetails) els.dockDetails.open = true;
   }
   document.querySelectorAll(".layout-option").forEach((btn) => {
     btn.classList.toggle("selected", btn.dataset.layoutMode === currentLayoutMode);
@@ -3107,16 +3112,37 @@ function setLayoutMode(mode) {
   refreshStageLayout();
 }
 
-if (els.chatDetails) {
-  els.chatDetails.addEventListener("toggle", () => {
-    if (els.chatDetails.open) {
-      unreadStageChat = 0;
-      if (els.chatStageBadge) {
-        els.chatStageBadge.style.display = "none";
-        els.chatStageBadge.textContent = "0";
-      }
-      els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
-    }
+let camSidebarCollapsed = localStorage.getItem("izeri_cam_sidebar_collapsed") === "1";
+function syncCamSidebarTab() {
+  const btn = document.getElementById("btnToggleCamSidebar");
+  if (els.stageSection) els.stageSection.classList.toggle("cam-sidebar-collapsed", camSidebarCollapsed);
+  if (btn) {
+    btn.textContent = camSidebarCollapsed ? "‹" : "›";
+    btn.title = camSidebarCollapsed ? "Mostrar cámaras de la barra lateral" : "Minimizar cámaras de la barra lateral";
+    btn.setAttribute("aria-expanded", camSidebarCollapsed ? "false" : "true");
+  }
+}
+document.getElementById("btnToggleCamSidebar")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  camSidebarCollapsed = !camSidebarCollapsed;
+  localStorage.setItem("izeri_cam_sidebar_collapsed", camSidebarCollapsed ? "1" : "0");
+  syncCamSidebarTab();
+});
+syncCamSidebarTab();
+
+function clearGuestUnreadStageChat() {
+  unreadStageChat = 0;
+  if (els.chatStageBadge) {
+    els.chatStageBadge.style.display = "none";
+    els.chatStageBadge.textContent = "0";
+  }
+  if (els.chatMessages) els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+}
+
+if (els.dockDetails) {
+  els.dockDetails.addEventListener("toggle", () => {
+    if (els.dockDetails.open && guestDockActiveTab === "chat") clearGuestUnreadStageChat();
   });
 }
 
@@ -4940,7 +4966,16 @@ document.addEventListener("keydown", (e) => {
   else if (k === "b" && !isGuest) { e.preventDefault(); els.btnWhiteboard.click(); }
   else if (k === "r" && !isGuest) { e.preventDefault(); els.btnRecord?.click(); }
   else if (k === "s" && !isGuest) { e.preventDefault(); els.btnCaptions?.click(); }
-  else if (k === "c" && els.chatDetails) { e.preventDefault(); els.chatDetails.open = !els.chatDetails.open; }
+  else if (k === "c" && els.dockDetails) {
+    e.preventDefault();
+    if (els.dockDetails.open && guestDockActiveTab === "chat") {
+      els.dockDetails.open = false;
+    } else {
+      guestDockActiveTab = "chat";
+      syncGuestDockControlsTabUI(canGuestModerate(), !isGuest);
+      els.dockDetails.open = true;
+    }
+  }
   else if (k === "f") { e.preventDefault(); if (typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(); }
   else if (k === "escape" && els.settingsModal && !els.settingsModal.classList.contains("hidden")) closeSettingsModal();
 });
@@ -5692,8 +5727,9 @@ if (els.btnCreatePoll && els.pollComposer) {
   els.btnCreatePoll.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
     if (guestAuthMode === "guest") return;
+    guestDockActiveTab = "meeting";
+    syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
     if (els.dockDetails) els.dockDetails.open = true;
-    syncGuestDockControlsTabUI("meeting");
     const willOpen = els.pollComposer.classList.contains("hidden");
     els.pollComposer.classList.toggle("hidden", !willOpen);
     if (willOpen) {
@@ -5859,7 +5895,7 @@ function handleIncomingFileChunk(cm) {
     tr.parts = null;
     renderCompletedChatFileCard(tr.card, f, url);
     recordMeetingMinute(f.ts || Date.now(), "file", tr.isSelf ? "Tú" : (f.name || f.from), `Compartió archivo: ${f.fileName} (${formatBytesReadable(f.size)})`);
-    if (!tr.isSelf && els.chatDetails && !els.chatDetails.open) {
+    if (!tr.isSelf && (!els.dockDetails?.open || guestDockActiveTab !== "chat")) {
       unreadStageChat += 1;
       if (els.chatStageBadge) { els.chatStageBadge.textContent = String(unreadStageChat); els.chatStageBadge.style.display = "inline-block"; }
       showToast(`📎 ${f.name || "Participante"} envió ${f.fileName}`);
@@ -6567,21 +6603,43 @@ document.getElementById("guestProfileNameInput")?.addEventListener("keydown", (e
 });
 
 function getGuestTimerState() {
-  if (guestCountdownEndsAtMs > 0) return "running";
+  if (guestCountdownEndsAtMs > 0) return guestCountdownEndsAtMs <= Date.now() ? "finished" : "running";
   if (guestCountdownPausedSec > 0) return "paused";
   return "idle";
+}
+
+function updateGuestAgendaTimerBadge(mode, text) {
+  const badge = document.getElementById("agendaTimerBadge");
+  if (!badge) return;
+  badge.classList.remove("is-paused", "is-finished", "hidden");
+  if (mode === "idle") {
+    badge.classList.add("hidden");
+    badge.textContent = "";
+    return;
+  }
+  if (mode === "paused") badge.classList.add("is-paused");
+  if (mode === "finished") badge.classList.add("is-finished");
+  badge.textContent = text;
 }
 
 function renderGuestCountdownTicker() {
   if (!els.countdownBanner || !els.countdownBannerText) return;
   const canMod = canGuestModerate();
+  const hasActiveAgenda = Array.isArray(guestAgendaItems) && guestAgendaItems.some((a) => a.status === "active");
   if ((!guestCountdownEndsAtMs || guestCountdownEndsAtMs <= 0) && (!guestCountdownPausedSec || guestCountdownPausedSec <= 0)) {
+    updateGuestAgendaTimerBadge("idle", "");
     els.countdownBanner.classList.add("hidden");
     return;
   }
   const by = guestCountdownBy ? ` · por ${guestCountdownBy}` : "";
   if (guestCountdownEndsAtMs <= 0 && guestCountdownPausedSec > 0) {
-    els.countdownBannerText.textContent = `⏸️ Pausado: ${formatElapsedClock(guestCountdownPausedSec)}${by}`;
+    const pausedClock = formatElapsedClock(guestCountdownPausedSec);
+    updateGuestAgendaTimerBadge("paused", `⏸️ ${pausedClock}`);
+    if (hasActiveAgenda) {
+      els.countdownBanner.classList.add("hidden");
+      return;
+    }
+    els.countdownBannerText.textContent = `⏸️ Pausado: ${pausedClock}${by}`;
     els.countdownBanner.classList.remove("hidden");
     if (els.btnPauseCountdown) {
       els.btnPauseCountdown.textContent = "▶ Reanudar";
@@ -6594,20 +6652,32 @@ function renderGuestCountdownTicker() {
   }
   const remSec = Math.max(0, Math.ceil((guestCountdownEndsAtMs - Date.now()) / 1000));
   if (remSec <= 0) {
-    els.countdownBannerText.textContent = `⏰ ¡Tiempo cumplido! (00:00)${by}`;
+    updateGuestAgendaTimerBadge("finished", "⏰ 00:00 ¡Tiempo cumplido!");
     if (!guestCountdownNotified) {
       guestCountdownNotified = true;
       playCountdownBell();
       showToast("🔔 ¡Tiempo cumplido! El cronómetro llegó a 00:00", true);
+      if (hasActiveAgenda && typeof syncGuestAgendaUI === "function") syncGuestAgendaUI(guestAgendaItems);
     }
+    if (hasActiveAgenda) {
+      els.countdownBanner.classList.add("hidden");
+      return;
+    }
+    els.countdownBannerText.textContent = `⏰ ¡Tiempo cumplido! (00:00)${by}`;
     if (els.btnPauseCountdown) els.btnPauseCountdown.style.display = "none";
   } else {
-    els.countdownBannerText.textContent = `⏳ ${formatElapsedClock(remSec)}${by}`;
+    const remClock = formatElapsedClock(remSec);
+    updateGuestAgendaTimerBadge("running", `⏳ ${remClock}`);
     if (remSec <= 30 && !guestCountdownWarned30s) {
       guestCountdownWarned30s = true;
       playCountdown30sWarn();
       showToast("⏳ Quedan 30 segundos en el cronómetro", true);
     }
+    if (hasActiveAgenda) {
+      els.countdownBanner.classList.add("hidden");
+      return;
+    }
+    els.countdownBannerText.textContent = `⏳ ${remClock}${by}`;
     if (els.btnPauseCountdown) {
       els.btnPauseCountdown.textContent = "⏸️ Pausar";
       els.btnPauseCountdown.style.display = canMod ? "inline-flex" : "none";
@@ -6620,55 +6690,54 @@ function renderGuestCountdownTicker() {
 }
 setInterval(renderGuestCountdownTicker, 500);
 
-let guestDockActiveTab = "call"; // "call" | "mod" | "meeting"
+let guestDockActiveTab = "call"; // "call" | "mod" | "meeting" | "chat" | "notes" | "tasks" | "agenda"
 
 function syncGuestDockControlsTabUI(canMod, allowMeeting = guestAuthMode !== "guest") {
   const allowMod = Boolean(canMod);
   const showMeetTab = Boolean(allowMeeting);
   if (!allowMod && guestDockActiveTab === "mod") guestDockActiveTab = "call";
   if (!showMeetTab && guestDockActiveTab === "meeting") guestDockActiveTab = "call";
-  const tabCall = document.getElementById("btnTabCallControls");
-  const tabMod = document.getElementById("btnTabModControls");
-  const tabMeet = document.getElementById("btnTabMeetingTools");
-  const callPane = document.getElementById("callControlsPane");
-  const meetPane = document.getElementById("meetingToolsPane");
-  const showMod = allowMod && guestDockActiveTab === "mod";
-  const showMeet = showMeetTab && guestDockActiveTab === "meeting";
-  tabMod?.classList.toggle("hidden", !allowMod);
-  tabMeet?.classList.toggle("hidden", !showMeetTab);
-  tabCall?.classList.toggle("active", !showMod && !showMeet);
-  tabMod?.classList.toggle("active", showMod);
-  tabMeet?.classList.toggle("active", showMeet);
-  callPane?.classList.toggle("hidden", showMod || showMeet);
-  if (els.modQuickBar) els.modQuickBar.classList.toggle("hidden", !showMod);
-  meetPane?.classList.toggle("hidden", !showMeet);
+  const tabs = [
+    ["call", "btnTabCallControls", "callControlsPane", true],
+    ["mod", "btnTabModControls", "modQuickBar", allowMod],
+    ["meeting", "btnTabMeetingTools", "meetingToolsPane", showMeetTab],
+    ["chat", "btnTabChatView", "chatPaneView", true],
+    ["notes", "btnTabNotesView", "sharedNotesPaneView", true],
+    ["tasks", "btnTabTasksView", "tasksPaneView", true],
+    ["agenda", "btnTabAgendaView", "agendaPaneView", true],
+  ];
+  for (const [id, btnId, paneId, allowed] of tabs) {
+    const btn = document.getElementById(btnId);
+    const pane = document.getElementById(paneId);
+    const isActive = allowed && guestDockActiveTab === id;
+    btn?.classList.toggle("hidden", !allowed);
+    btn?.classList.toggle("active", isActive);
+    pane?.classList.toggle("hidden", !isActive);
+  }
+  if (els.dockDetails?.open && guestDockActiveTab === "chat") clearGuestUnreadStageChat();
 }
 
 (() => {
   const dockEl = document.getElementById("dockDetails");
-  document.getElementById("btnTabCallControls")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    guestDockActiveTab = "call";
-    syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
-    if (dockEl) dockEl.open = true;
-  });
-  document.getElementById("btnTabModControls")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!canGuestModerate()) return;
-    guestDockActiveTab = "mod";
-    syncGuestDockControlsTabUI(true, guestAuthMode !== "guest");
-    if (dockEl) dockEl.open = true;
-  });
-  document.getElementById("btnTabMeetingTools")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (guestAuthMode === "guest") return;
-    guestDockActiveTab = "meeting";
-    syncGuestDockControlsTabUI(canGuestModerate(), true);
-    if (dockEl) dockEl.open = true;
-  });
+  const handlers = [
+    ["btnTabCallControls", "call", null],
+    ["btnTabModControls", "mod", () => canGuestModerate()],
+    ["btnTabMeetingTools", "meeting", () => guestAuthMode !== "guest"],
+    ["btnTabChatView", "chat", null],
+    ["btnTabNotesView", "notes", null],
+    ["btnTabTasksView", "tasks", null],
+    ["btnTabAgendaView", "agenda", null],
+  ];
+  for (const [btnId, tabKey, guard] of handlers) {
+    document.getElementById(btnId)?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (guard && !guard()) return;
+      guestDockActiveTab = tabKey;
+      if (dockEl) dockEl.open = true;
+      syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
+    });
+  }
 })();
 
 function syncGuestModQuickControls() {
@@ -7145,11 +7214,9 @@ renderGuestSavedRoomsUI();
 function syncGuestDockMoreDot() {
   const dot = document.getElementById("dockMoreDot");
   if (!dot) return;
-  const wbOn = els.whiteboardCard && els.whiteboardCard.style.display !== "none";
-  const bpmnOn = Boolean(bpmnController?.isOpen?.());
-  const capOn = typeof captionsEnabled !== "undefined" && !!captionsEnabled;
-  const recOn = typeof isRecordingActive !== "undefined" && !!isRecordingActive;
-  dot.classList.toggle("hidden", !(wbOn || bpmnOn || capOn || recOn));
+  const focusOn = typeof focusModeEnabled !== "undefined" && !!focusModeEnabled;
+  const pipOn = Boolean(document.pictureInPictureElement);
+  dot.classList.toggle("hidden", !(focusOn || pipOn));
 }
 
 function renderGuestParticipantsModal(force = false) {
@@ -7664,30 +7731,6 @@ function syncGuestPulseBannerUI(pulse) {
     };
   }
 
-  const tabChat = document.getElementById("btnTabChatView");
-  const tabNotes = document.getElementById("btnTabNotesView");
-  const tabTasks = document.getElementById("btnTabTasksView");
-  const tabAgenda = document.getElementById("btnTabAgendaView");
-  const chatPane = document.getElementById("chatPaneView");
-  const notesPane = document.getElementById("sharedNotesPaneView");
-  const tasksPane = document.getElementById("tasksPaneView");
-  const agendaPane = document.getElementById("agendaPaneView");
-  const switchChatTabMode = (mode) => {
-    tabChat?.classList.toggle("active", mode === "chat");
-    tabNotes?.classList.toggle("active", mode === "notes");
-    tabTasks?.classList.toggle("active", mode === "tasks");
-    tabAgenda?.classList.toggle("active", mode === "agenda");
-    chatPane?.classList.toggle("hidden", mode !== "chat");
-    notesPane?.classList.toggle("hidden", mode !== "notes");
-    tasksPane?.classList.toggle("hidden", mode !== "tasks");
-    agendaPane?.classList.toggle("hidden", mode !== "agenda");
-    if (els.chatDetails) els.chatDetails.open = true;
-  };
-  tabChat?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("chat"); });
-  tabNotes?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("notes"); });
-  tabTasks?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("tasks"); });
-  tabAgenda?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); switchChatTabMode("agenda"); });
-
   const notesInp = document.getElementById("sharedNotesInput");
   const submitSharedNote = () => {
     if (guestAuthMode === "guest" || !canGuestModerate() || !notesInp) return;
@@ -8135,7 +8178,8 @@ function syncGuestAgendaUI(items) {
       } else {
         banner.innerHTML = "";
         const txt = document.createElement("span");
-        txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}${activeItem.speaker ? ` <span class="tag">🎤 ${escapeHtml(activeItem.speaker)}</span>` : ""}`;
+        txt.className = "agenda-now-info";
+        txt.innerHTML = `🗂️ <strong>Tema actual:</strong> ${escapeHtml(activeItem.title)}<span id="agendaTimerBadge" class="tag agenda-timer-tag hidden"></span>${activeItem.minutes > 0 ? ` <span class="tag">${activeItem.minutes} min</span>` : ""}${activeItem.speaker ? ` <span class="tag">🎤 ${escapeHtml(activeItem.speaker)}</span>` : ""}`;
         banner.appendChild(txt);
         if (canEdit) {
           const acts = document.createElement("div");
@@ -8149,9 +8193,14 @@ function syncGuestAgendaUI(items) {
             rb.onclick = () => els.btnPauseCountdown?.click();
             acts.appendChild(rb);
           } else if (Number(activeItem.minutes || 0) > 0) {
-            const sb = document.createElement("button"); sb.type = "button"; sb.className = "btn subtle-btn"; sb.textContent = "▶ Iniciar tema";
+            const sb = document.createElement("button"); sb.type = "button"; sb.className = "btn subtle-btn"; sb.textContent = timerState === "finished" ? "↺ Reiniciar" : "▶ Iniciar tema";
             sb.onclick = () => startGuestAgendaTopicAndTimer(activeItem);
             acts.appendChild(sb);
+          }
+          if (timerState !== "idle") {
+            const stb = document.createElement("button"); stb.type = "button"; stb.className = "btn subtle-btn"; stb.textContent = "✕ Detener";
+            stb.onclick = () => els.btnStopCountdown?.click();
+            acts.appendChild(stb);
           }
           const b = document.createElement("button"); b.type = "button"; b.className = "btn subtle-btn"; b.textContent = "⏭️ Siguiente";
           b.onclick = () => {
@@ -8163,6 +8212,7 @@ function syncGuestAgendaUI(items) {
         }
         banner.classList.remove("hidden");
       }
+      renderGuestCountdownTicker();
     }
   }
 
