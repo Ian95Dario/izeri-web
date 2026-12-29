@@ -742,6 +742,8 @@ function teardownPeerConnection() {
   els.roomBadge.textContent = "Sala: -";
   els.roomBadge.title = "";
   els.btnLeave.disabled = true;
+  const dockLeaveBtn = document.getElementById("btnDockLeave");
+  if (dockLeaveBtn) dockLeaveBtn.disabled = true;
   pinnedCardEl = null;
   if (typeof refreshStageLayout === "function") refreshStageLayout();
 }
@@ -764,6 +766,8 @@ function setupPeerConnection(extraTurnList = []) {
       els.connBadge.textContent = "Conectado";
       els.connBadge.className = "pill pill-connected";
       els.btnLeave.disabled = false;
+      const dockLeaveBtn = document.getElementById("btnDockLeave");
+      if (dockLeaveBtn) dockLeaveBtn.disabled = false;
       els.joinOverlay.classList.add("hidden");
       setJoinError("");
       setJoinStatus("");
@@ -1061,9 +1065,18 @@ function wireControlChannel(dc) {
 
       case "poll-create":
         if (cm.poll?.id) {
+          const isNew = !guestPolls.has(cm.poll.id);
           guestPolls.set(cm.poll.id, cm.poll);
           renderGuestPolls();
-          if (cm.from !== selfId) showToast(`📊 ${cm.poll.createdBy || getRemoteDisplayName(cm.from)} lanzó una encuesta`);
+          if (cm.from !== selfId) {
+            showToast(`📊 ${cm.poll.createdBy || getRemoteDisplayName(cm.from)} lanzó una encuesta`);
+            if (isNew) {
+              rightCollabCollapsed = false;
+              localStorage.setItem("izeri_right_collab_collapsed", "0");
+              rightCollabTab = "polls";
+              syncRightCollabUI();
+            }
+          }
         }
         break;
 
@@ -2073,7 +2086,7 @@ function appendChatMessage(msg) {
     recordMeetingMinute(msg.ts || Date.now(), "chat", isSelf ? "Tú" : (msg.name || msg.from), msg.text);
   }
 
-  if (!isSelf && (!els.dockDetails?.open || guestDockActiveTab !== "chat")) {
+  if (!isSelf && (rightCollabCollapsed || rightCollabTab !== "chat")) {
     unreadStageChat += 1;
     if (els.chatStageBadge) {
       els.chatStageBadge.textContent = String(unreadStageChat);
@@ -2336,6 +2349,7 @@ els.btnScreen.onclick = async () => {
     els.localScreenCard.classList.add("is-compact");
     els.btnScreenLabel.textContent = "Compartir pantalla";
     els.btnScreen.classList.remove("is-sharing");
+    document.getElementById("btnShareQuick")?.classList.remove("is-sharing");
     document.body.classList.remove("sharing-screen");
     if (pinnedCardEl === els.localScreenCard) pinnedCardEl = null;
     refreshStageLayout();
@@ -2398,6 +2412,7 @@ els.btnScreen.onclick = async () => {
     document.getElementById("btnToggleLocalPreview").textContent = startCompact ? "Ver vista previa" : "Ocultar vista previa";
     els.btnScreenLabel.textContent = "Dejar de compartir";
     els.btnScreen.classList.add("is-sharing");
+    document.getElementById("btnShareQuick")?.classList.add("is-sharing");
     document.body.classList.add("sharing-screen");
     refreshStageLayout();
     track.onended = () => { if (screenStream) els.btnScreen.click(); };
@@ -2430,14 +2445,54 @@ els.btnScreen.onclick = async () => {
   }
 };
 
-els.masterVolume.oninput = () => {
-  const val = parseInt(els.masterVolume.value, 10);
-  masterVolume = val / 100;
-  els.masterVolumeVal.textContent = `${val}%`;
+let lastNonZeroMasterVol = 100;
+function applyGuestMasterVolumeValue(val) {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(val) ? Math.round(val) : 100));
+  if (clamped > 0) lastNonZeroMasterVol = clamped;
+  masterVolume = clamped / 100;
+  if (els.masterVolume) els.masterVolume.value = String(clamped);
+  if (els.masterVolumeVal) els.masterVolumeVal.textContent = `${clamped}%`;
+  const volBtn = document.getElementById("btnVolumeToggle");
+  if (volBtn) volBtn.title = `Volumen general (${clamped}%)`;
+  const iconEl = document.getElementById("volumeIconSpan");
+  if (iconEl) iconEl.textContent = clamped === 0 ? "🔇" : (clamped < 50 ? "🔉" : "🔊");
+  const muteBtn = document.getElementById("btnQuickMuteRoom");
+  if (muteBtn) muteBtn.textContent = clamped === 0 ? "Activar" : "Silenciar";
   for (const e of remoteCards.values()) e.applyVol();
   for (const e of remoteScreens.values()) e.applyVol?.();
   unlockAllAudio();
+}
+
+let dockIconsOnly = localStorage.getItem("izeri_dock_icons") === "1";
+function syncDockViewModeUI() {
+  const dock = document.getElementById("dockDetails");
+  const btn = document.getElementById("btnDockViewMode");
+  if (dock) dock.classList.toggle("dock-icons-only", dockIconsOnly);
+  if (btn) {
+    btn.classList.toggle("active", dockIconsOnly);
+    btn.title = dockIconsOnly ? "Mostrar texto en controles de llamada" : "Cambiar controles a solo iconos";
+  }
+}
+document.getElementById("btnDockViewMode")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  dockIconsOnly = !dockIconsOnly;
+  localStorage.setItem("izeri_dock_icons", dockIconsOnly ? "1" : "0");
+  syncDockViewModeUI();
+});
+syncDockViewModeUI();
+
+els.masterVolume.oninput = () => {
+  applyGuestMasterVolumeValue(parseInt(els.masterVolume.value, 10));
 };
+document.getElementById("btnQuickMuteRoom")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const cur = parseInt(els.masterVolume?.value || "100", 10);
+  applyGuestMasterVolumeValue(cur === 0 ? (lastNonZeroMasterVol || 100) : 0);
+});
+document.getElementById("btnDockLeave")?.addEventListener("click", () => {
+  els.btnLeave?.click();
+});
 
 els.btnUnlockAudio.onclick = unlockAllAudio;
 document.addEventListener("pointerdown", unlockAllAudio);
@@ -2899,8 +2954,18 @@ els.videoGrid?.addEventListener("wheel", (e) => {
   camSidebarOffset += e.deltaY > 0 ? 1 : -1;
   refreshStageLayout();
 }, { passive: false });
+function syncStageRowHeight() {
+  const row = document.getElementById("stageVideoRow");
+  if (!row || !els.videoGrid) return;
+  const h = els.videoGrid.offsetHeight;
+  const floorH = Math.min(Math.max(460, window.innerHeight - 230), 680);
+  if (h > 0) row.style.setProperty("--stage-grid-h", `${Math.max(h, floorH)}px`);
+}
 if (typeof ResizeObserver === "function" && els.videoGrid) {
-  new ResizeObserver(() => positionCamRollFloats()).observe(els.videoGrid);
+  new ResizeObserver(() => {
+    syncStageRowHeight();
+    positionCamRollFloats();
+  }).observe(els.videoGrid);
 }
 
 function refreshStageLayout() {
@@ -2937,6 +3002,12 @@ function refreshStageLayout() {
     c.classList.toggle("is-featured", c === featured);
   }
   const isSidebarMode = layoutCards.length > 1 && (currentLayoutMode === "sidebar" || (currentLayoutMode === "auto" && fullScreenCards.length > 0));
+  if (!isSidebarMode && currentLayoutMode !== "conversations" && currentLayoutMode !== "spotlight" && layoutCards.length > 0 && layoutCards.length <= 4) {
+    const cols = layoutCards.length === 1 ? "1" : (layoutCards.length === 3 ? "3" : "2");
+    els.videoGrid.setAttribute("data-grid-cols", cols);
+  } else {
+    els.videoGrid.removeAttribute("data-grid-cols");
+  }
   syncSidebarCamRoll(layoutCards, featured, isSidebarMode);
   if (els.whiteboardCard && els.whiteboardCard.style.display !== "none" && typeof setWhiteboardToolsCollapsed === "function") {
     const wbIsFeatured = els.whiteboardCard.classList.contains("is-featured");
@@ -2949,6 +3020,8 @@ function refreshStageLayout() {
   if (bpmnCardEl && bpmnCardEl.style.display !== "none" && bpmnController?.syncFeaturedLayout) {
     bpmnController.syncFeaturedLayout(bpmnCardEl.classList.contains("is-featured"));
   }
+  syncStageRowHeight();
+  requestAnimationFrame(syncStageRowHeight);
 }
 
 const screenControllers = new Map();
@@ -3184,11 +3257,10 @@ function setLayoutMode(mode) {
   currentLayoutMode = mode || "auto";
   localStorage.setItem("pydoit_guest_layout", currentLayoutMode);
   if (currentLayoutMode === "conversations") {
-    guestDockActiveTab = "chat";
-    if (typeof syncGuestDockControlsTabUI === "function") {
-      syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
-    }
-    if (els.dockDetails) els.dockDetails.open = true;
+    rightCollabCollapsed = false;
+    rightCollabTab = "chat";
+    localStorage.setItem("izeri_right_collab_collapsed", "0");
+    if (typeof syncRightCollabUI === "function") syncRightCollabUI();
   }
   document.querySelectorAll(".layout-option").forEach((btn) => {
     btn.classList.toggle("selected", btn.dataset.layoutMode === currentLayoutMode);
@@ -3215,6 +3287,50 @@ document.getElementById("btnToggleCamSidebar")?.addEventListener("click", (e) =>
 });
 syncCamSidebarTab();
 
+let leftToolsIconsOnly = localStorage.getItem("izeri_left_tools_icons") === "1";
+let leftToolsCollapsed = localStorage.getItem("izeri_left_tools_collapsed") === "1";
+function syncLeftToolsRailUI() {
+  const row = document.getElementById("stageVideoRow");
+  const toggleBtn = document.getElementById("btnToggleLeftTools");
+  const modeBtn = document.getElementById("btnLeftToolsViewMode");
+  const modeLabel = document.getElementById("leftToolsModeLabel");
+  if (row) {
+    row.classList.toggle("left-tools-icons-only", leftToolsIconsOnly);
+    row.classList.toggle("left-tools-collapsed", leftToolsCollapsed);
+  }
+  if (modeBtn) {
+    modeBtn.title = leftToolsIconsOnly ? "Cambiar vista a iconos con texto" : "Cambiar vista a solo iconos";
+  }
+  if (modeLabel) {
+    modeLabel.textContent = leftToolsIconsOnly ? "Con texto" : "Solo iconos";
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = leftToolsCollapsed ? "›" : "‹";
+    toggleBtn.title = leftToolsCollapsed ? "Mostrar panel de herramientas" : "Ocultar panel de herramientas";
+    toggleBtn.setAttribute("aria-expanded", leftToolsCollapsed ? "false" : "true");
+  }
+  if (typeof positionCamRollFloats === "function") requestAnimationFrame(positionCamRollFloats);
+}
+document.getElementById("btnLeftToolsViewMode")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  leftToolsIconsOnly = !leftToolsIconsOnly;
+  localStorage.setItem("izeri_left_tools_icons", leftToolsIconsOnly ? "1" : "0");
+  syncLeftToolsRailUI();
+});
+document.getElementById("btnToggleLeftTools")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  leftToolsCollapsed = !leftToolsCollapsed;
+  localStorage.setItem("izeri_left_tools_collapsed", leftToolsCollapsed ? "1" : "0");
+  syncLeftToolsRailUI();
+});
+syncLeftToolsRailUI();
+
+let rightCollabIconsOnly = localStorage.getItem("izeri_right_collab_icons") === "1";
+let rightCollabCollapsed = localStorage.getItem("izeri_right_collab_collapsed") === "1";
+let rightCollabTab = null; // null | "chat" | "notes" | "tasks" | "agenda"
+
 function clearGuestUnreadStageChat() {
   unreadStageChat = 0;
   if (els.chatStageBadge) {
@@ -3224,11 +3340,89 @@ function clearGuestUnreadStageChat() {
   if (els.chatMessages) els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
-if (els.dockDetails) {
-  els.dockDetails.addEventListener("toggle", () => {
-    if (els.dockDetails.open && guestDockActiveTab === "chat") clearGuestUnreadStageChat();
+function syncRightCollabUI() {
+  const row = document.getElementById("stageVideoRow");
+  const drawer = document.getElementById("rightCollabDrawer");
+  const titleEl = document.getElementById("rightCollabDrawerTitle");
+  const toggleBtn = document.getElementById("btnToggleRightCollab");
+  const modeBtn = document.getElementById("btnRightCollabViewMode");
+  const modeLabel = document.getElementById("rightCollabModeLabel");
+  const showDrawer = !rightCollabCollapsed && Boolean(rightCollabTab);
+  if (row) {
+    row.classList.toggle("right-collab-icons-only", rightCollabIconsOnly);
+    row.classList.toggle("right-collab-collapsed", rightCollabCollapsed);
+  }
+  if (drawer) drawer.classList.toggle("hidden", !showDrawer);
+  if (modeBtn) {
+    modeBtn.title = rightCollabIconsOnly ? "Cambiar vista a iconos con texto" : "Cambiar vista a solo iconos";
+  }
+  if (modeLabel) {
+    modeLabel.textContent = rightCollabIconsOnly ? "Con texto" : "Solo iconos";
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = rightCollabCollapsed ? "‹" : "›";
+    toggleBtn.title = rightCollabCollapsed ? "Mostrar panel derecho (Chat, Notas, Tareas, Agenda)" : "Ocultar panel derecho";
+    toggleBtn.setAttribute("aria-expanded", rightCollabCollapsed ? "false" : "true");
+  }
+  const titles = { chat: "💬 Chat", notes: "📝 Notas", tasks: "✅ Tareas", agenda: "🗂️ Agenda", polls: "📊 Encuestas" };
+  if (titleEl && rightCollabTab) titleEl.textContent = titles[rightCollabTab] || "";
+  const tabs = [
+    ["chat", "btnTabChatView", "chatPaneView"],
+    ["notes", "btnTabNotesView", "sharedNotesPaneView"],
+    ["tasks", "btnTabTasksView", "tasksPaneView"],
+    ["agenda", "btnTabAgendaView", "agendaPaneView"],
+    ["polls", "btnCreatePoll", "pollsPaneView"],
+  ];
+  for (const [id, btnId, paneId] of tabs) {
+    const isActive = showDrawer && rightCollabTab === id;
+    document.getElementById(btnId)?.classList.toggle("active", isActive);
+    document.getElementById(paneId)?.classList.toggle("hidden", !isActive);
+  }
+  if (showDrawer && rightCollabTab === "polls" && guestAuthMode !== "guest") {
+    if (!els.pollOptionsList?.children.length && typeof resetGuestPollComposer === "function") resetGuestPollComposer();
+  }
+  if (showDrawer && rightCollabTab === "chat") clearGuestUnreadStageChat();
+  if (!rightCollabIconsOnly || rightCollabCollapsed) closeRightCountdownPopover();
+  syncStageRowHeight();
+  requestAnimationFrame(() => { syncStageRowHeight(); positionCamRollFloats(); positionRightCountdownPopover(); });
+}
+
+document.getElementById("btnRightCollabViewMode")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  rightCollabIconsOnly = !rightCollabIconsOnly;
+  localStorage.setItem("izeri_right_collab_icons", rightCollabIconsOnly ? "1" : "0");
+  syncRightCollabUI();
+});
+document.getElementById("btnToggleRightCollab")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  rightCollabCollapsed = !rightCollabCollapsed;
+  localStorage.setItem("izeri_right_collab_collapsed", rightCollabCollapsed ? "1" : "0");
+  syncRightCollabUI();
+});
+document.getElementById("btnCloseRightCollabDrawer")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  rightCollabTab = null;
+  syncRightCollabUI();
+});
+for (const [btnId, tabKey] of [
+  ["btnTabChatView", "chat"],
+  ["btnTabNotesView", "notes"],
+  ["btnTabTasksView", "tasks"],
+  ["btnTabAgendaView", "agenda"],
+]) {
+  document.getElementById(btnId)?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    rightCollabCollapsed = false;
+    localStorage.setItem("izeri_right_collab_collapsed", "0");
+    rightCollabTab = rightCollabTab === tabKey ? null : tabKey;
+    syncRightCollabUI();
   });
 }
+syncRightCollabUI();
 
 els.btnLayout.onclick = () => els.layoutModal.classList.remove("hidden");
 document.getElementById("btnCloseLayoutModal").onclick = () => els.layoutModal.classList.add("hidden");
@@ -5050,15 +5244,16 @@ document.addEventListener("keydown", (e) => {
   else if (k === "b" && !isGuest) { e.preventDefault(); els.btnWhiteboard.click(); }
   else if (k === "r" && !isGuest) { e.preventDefault(); els.btnRecord?.click(); }
   else if (k === "s" && !isGuest) { e.preventDefault(); els.btnCaptions?.click(); }
-  else if (k === "c" && els.dockDetails) {
+  else if (k === "c") {
     e.preventDefault();
-    if (els.dockDetails.open && guestDockActiveTab === "chat") {
-      els.dockDetails.open = false;
+    if (!rightCollabCollapsed && rightCollabTab === "chat") {
+      rightCollabTab = null;
     } else {
-      guestDockActiveTab = "chat";
-      syncGuestDockControlsTabUI(canGuestModerate(), !isGuest);
-      els.dockDetails.open = true;
+      rightCollabCollapsed = false;
+      localStorage.setItem("izeri_right_collab_collapsed", "0");
+      rightCollabTab = "chat";
     }
+    syncRightCollabUI();
   }
   else if (k === "f") { e.preventDefault(); if (typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(); }
   else if (k === "escape" && els.settingsModal && !els.settingsModal.classList.contains("hidden")) closeSettingsModal();
@@ -5731,6 +5926,17 @@ function migrateDocsGuestReactionProfileOnRename(oldKey, newName) {
 
 const guestPolls = new Map();
 function renderGuestPolls() {
+  const count = guestPolls.size;
+  const badge = document.getElementById("pollsCountBadge");
+  if (badge) {
+    badge.style.display = count > 0 ? "inline-flex" : "none";
+    badge.textContent = String(count);
+  }
+  document.getElementById("pollsEmptyHint")?.classList.toggle("hidden", count > 0);
+  if (els.btnCreatePoll) {
+    const isGuestMode = guestAuthMode === "guest";
+    els.btnCreatePoll.style.display = (isGuestMode && count === 0) ? "none" : "";
+  }
   if (!els.pollsContainer) return;
   els.pollsContainer.innerHTML = "";
   for (const poll of guestPolls.values()) {
@@ -5807,22 +6013,36 @@ function resetGuestPollComposer() {
   }
 }
 if (els.btnAddPollOption) els.btnAddPollOption.onclick = () => addGuestPollOptionRow("", true);
-if (els.btnCreatePoll && els.pollComposer) {
+if (els.btnCreatePoll) {
   els.btnCreatePoll.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
-    if (guestAuthMode === "guest") return;
-    guestDockActiveTab = "meeting";
-    syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
-    if (els.dockDetails) els.dockDetails.open = true;
-    const willOpen = els.pollComposer.classList.contains("hidden");
-    els.pollComposer.classList.toggle("hidden", !willOpen);
-    if (willOpen) {
+    const isGuestMode = guestAuthMode === "guest";
+    const hasPolls = guestPolls.size > 0;
+    if (isGuestMode && !hasPolls) return;
+    rightCollabCollapsed = false;
+    localStorage.setItem("izeri_right_collab_collapsed", "0");
+    rightCollabTab = rightCollabTab === "polls" ? null : "polls";
+    syncRightCollabUI();
+    if (rightCollabTab === "polls" && !isGuestMode) {
+      const det = document.getElementById("pollEditorDetails");
+      if (det && !hasPolls) det.open = true;
       if (!els.pollOptionsList?.children.length) resetGuestPollComposer();
-      els.pollQuestionIn?.focus();
+      if (det?.open) els.pollQuestionIn?.focus();
     }
   };
 }
-if (els.btnCancelPoll) els.btnCancelPoll.onclick = () => { resetGuestPollComposer(); els.pollComposer?.classList.add("hidden"); };
+if (els.btnCancelPoll) {
+  els.btnCancelPoll.onclick = () => {
+    resetGuestPollComposer();
+    const det = document.getElementById("pollEditorDetails");
+    if (guestPolls.size > 0) {
+      if (det) det.open = false;
+    } else if (rightCollabTab === "polls") {
+      rightCollabTab = null;
+      syncRightCollabUI();
+    }
+  };
+}
 if (els.btnLaunchPoll) {
   els.btnLaunchPoll.onclick = () => {
     const q = (els.pollQuestionIn?.value || "").trim();
@@ -5838,7 +6058,9 @@ if (els.btnLaunchPoll) {
     const poll = { id: randomId(5), question: q, options: opts, votes: {}, createdBy: guestNameValue, creatorId: selfId };
     guestPolls.set(poll.id, poll); renderGuestPolls();
     sendControl({ type: "poll-create", from: selfId, name: guestNameValue, poll });
-    resetGuestPollComposer(); els.pollComposer.classList.add("hidden");
+    resetGuestPollComposer();
+    const det = document.getElementById("pollEditorDetails");
+    if (det) det.open = false;
   };
 }
 
@@ -5979,7 +6201,7 @@ function handleIncomingFileChunk(cm) {
     tr.parts = null;
     renderCompletedChatFileCard(tr.card, f, url);
     recordMeetingMinute(f.ts || Date.now(), "file", tr.isSelf ? "Tú" : (f.name || f.from), `Compartió archivo: ${f.fileName} (${formatBytesReadable(f.size)})`);
-    if (!tr.isSelf && (!els.dockDetails?.open || guestDockActiveTab !== "chat")) {
+    if (!tr.isSelf && (rightCollabCollapsed || rightCollabTab !== "chat")) {
       unreadStageChat += 1;
       if (els.chatStageBadge) { els.chatStageBadge.textContent = String(unreadStageChat); els.chatStageBadge.style.display = "inline-block"; }
       showToast(`📎 ${f.name || "Participante"} envió ${f.fileName}`);
@@ -6329,10 +6551,14 @@ function syncGuestModeRestrictions(isGuestMode) {
 
   // Controles de reunión: ocultar pestaña Reunión (Encuesta, Acta y Asistencia) al invitado.
   if (typeof syncGuestDockControlsTabUI === "function") syncGuestDockControlsTabUI(canGuestModerate(), !isGuestMode);
-  if (els.btnCreatePoll) els.btnCreatePoll.style.display = isGuestMode ? "none" : "";
+  if (els.btnCreatePoll) els.btnCreatePoll.style.display = (isGuestMode && guestPolls.size === 0) ? "none" : "";
   if (els.btnExportMinutes) els.btnExportMinutes.style.display = isGuestMode ? "none" : "";
   if (els.btnExportAttendance) els.btnExportAttendance.style.display = isGuestMode ? "none" : "";
-  if (isGuestMode && els.pollComposer) els.pollComposer.classList.add("hidden");
+  document.getElementById("pollEditorDetails")?.classList.toggle("hidden", isGuestMode);
+  if (isGuestMode && guestPolls.size === 0 && rightCollabTab === "polls") {
+    rightCollabTab = null;
+    syncRightCollabUI();
+  }
   if (typeof renderTranscriptPanel === "function") renderTranscriptPanel();
   if (typeof syncGuestParticipantsUI === "function") syncGuestParticipantsUI();
 
@@ -6632,6 +6858,9 @@ if (btnDocsSidebarMenu) {
     setDocsSidebarCollapsed(true);
   }
 }
+document.querySelector("#docsGuestSidebar .tab-btn")?.addEventListener("click", () => {
+  if (docsMainContainer?.classList.contains("sidebar-collapsed")) setDocsSidebarCollapsed(false);
+});
 
 function setDocsGuestProfileEditMode(editing) {
   document.getElementById("guestProfileViewRow")?.classList.toggle("hidden", editing);
@@ -6774,62 +7003,21 @@ function renderGuestCountdownTicker() {
 }
 setInterval(renderGuestCountdownTicker, 500);
 
-let guestDockActiveTab = "call"; // "call" | "mod" | "meeting" | "chat" | "notes" | "tasks" | "agenda"
-
-function syncGuestDockControlsTabUI(canMod, allowMeeting = guestAuthMode !== "guest") {
-  const allowMod = Boolean(canMod);
-  const showMeetTab = Boolean(allowMeeting);
-  if (!allowMod && guestDockActiveTab === "mod") guestDockActiveTab = "call";
-  if (!showMeetTab && guestDockActiveTab === "meeting") guestDockActiveTab = "call";
-  const tabs = [
-    ["call", "btnTabCallControls", "callControlsPane", true],
-    ["mod", "btnTabModControls", "modQuickBar", allowMod],
-    ["meeting", "btnTabMeetingTools", "meetingToolsPane", showMeetTab],
-    ["chat", "btnTabChatView", "chatPaneView", true],
-    ["notes", "btnTabNotesView", "sharedNotesPaneView", true],
-    ["tasks", "btnTabTasksView", "tasksPaneView", true],
-    ["agenda", "btnTabAgendaView", "agendaPaneView", true],
-  ];
-  for (const [id, btnId, paneId, allowed] of tabs) {
-    const btn = document.getElementById(btnId);
-    const pane = document.getElementById(paneId);
-    const isActive = allowed && guestDockActiveTab === id;
-    btn?.classList.toggle("hidden", !allowed);
-    btn?.classList.toggle("active", isActive);
-    pane?.classList.toggle("hidden", !isActive);
-  }
-  if (els.dockDetails?.open && guestDockActiveTab === "chat") clearGuestUnreadStageChat();
+function syncGuestDockControlsTabUI(canMod) {
+  const show = Boolean(canMod);
+  els.modQuickBar?.classList.toggle("hidden", !show);
+  document.getElementById("rightCountdownBox")?.classList.toggle("hidden", !show);
+  document.getElementById("btnRightCountdownTrigger")?.classList.toggle("hidden", !show);
+  if (!show) closeRightCountdownPopover();
 }
-
-(() => {
-  const dockEl = document.getElementById("dockDetails");
-  const handlers = [
-    ["btnTabCallControls", "call", null],
-    ["btnTabModControls", "mod", () => canGuestModerate()],
-    ["btnTabMeetingTools", "meeting", () => guestAuthMode !== "guest"],
-    ["btnTabChatView", "chat", null],
-    ["btnTabNotesView", "notes", null],
-    ["btnTabTasksView", "tasks", null],
-    ["btnTabAgendaView", "agenda", null],
-  ];
-  for (const [btnId, tabKey, guard] of handlers) {
-    document.getElementById(btnId)?.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (guard && !guard()) return;
-      guestDockActiveTab = tabKey;
-      if (dockEl) dockEl.open = true;
-      syncGuestDockControlsTabUI(canGuestModerate(), guestAuthMode !== "guest");
-    });
-  }
-})();
 
 function syncGuestModQuickControls() {
   const canMod = canGuestModerate();
-  syncGuestDockControlsTabUI(canMod, guestAuthMode !== "guest");
+  syncGuestDockControlsTabUI(canMod);
   const btnCtrlMic = document.getElementById("btnControlledMic");
   if (btnCtrlMic) {
-    btnCtrlMic.textContent = guestControlledMic ? "🎤 Dar palabra: ON" : "🎤 Dar palabra: OFF";
+    const lbl = document.getElementById("btnControlledMicLabel");
+    if (lbl) lbl.textContent = guestControlledMic ? "Dar palabra: ON" : "Dar palabra: OFF";
     btnCtrlMic.classList.toggle("is-active", guestControlledMic);
   }
   for (const id of ["btnStartPulse", "btnStartRoulette", "btnOpenBreakouts"]) {
@@ -6844,7 +7032,10 @@ function syncGuestModQuickControls() {
   if (typeof syncGuestBreakoutBannerUI === "function") syncGuestBreakoutBannerUI(guestBreakoutState);
   bpmnController?.syncPermissions?.();
   if (els.btnRoomLockToggle) {
-    els.btnRoomLockToggle.textContent = guestRoomLocked ? "🔐 Candado: Bloqueada" : "🔓 Candado: Abierta";
+    const lockIcon = document.getElementById("btnRoomLockIcon");
+    const lockLabel = document.getElementById("btnRoomLockLabel");
+    if (lockIcon) lockIcon.textContent = guestRoomLocked ? "🔐" : "🔓";
+    if (lockLabel) lockLabel.textContent = guestRoomLocked ? "Candado: Bloqueada" : "Candado: Abierta";
     els.btnRoomLockToggle.classList.toggle("is-active", guestRoomLocked);
   }
   renderGuestCountdownTicker();
@@ -6866,12 +7057,68 @@ if (els.btnRoomLockToggle) {
     showToast(guestRoomLocked ? "🔐 Sala bloqueada" : "🔓 Sala abierta", true);
   };
 }
+function syncGuestRightCountdownMiniBadge() {
+  const badge = document.getElementById("rightCountdownMiniBadge");
+  if (!badge || !els.countdownMinutesInput) return;
+  let mins = parseInt(els.countdownMinutesInput.value || "5", 10);
+  if (!Number.isFinite(mins)) mins = 5;
+  mins = Math.max(1, Math.min(999, mins));
+  badge.textContent = `${mins}m`;
+}
+function closeRightCountdownPopover() {
+  const box = document.getElementById("rightCountdownBox");
+  const btn = document.getElementById("btnRightCountdownTrigger");
+  if (box) {
+    box.classList.remove("popover-open");
+    box.style.left = "";
+    box.style.top = "";
+  }
+  btn?.classList.remove("active");
+}
+function positionRightCountdownPopover() {
+  const box = document.getElementById("rightCountdownBox");
+  const btn = document.getElementById("btnRightCountdownTrigger");
+  if (!box || !btn || !box.classList.contains("popover-open")) return;
+  const rect = btn.getBoundingClientRect();
+  const boxW = box.offsetWidth || 176;
+  const boxH = box.offsetHeight || 126;
+  const left = Math.max(8, Math.round(rect.left - boxW - 10));
+  const top = Math.max(8, Math.min(window.innerHeight - boxH - 8, Math.round(rect.top + rect.height / 2 - boxH / 2)));
+  box.style.left = `${left}px`;
+  box.style.top = `${top}px`;
+}
+document.getElementById("btnRightCountdownTrigger")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const box = document.getElementById("rightCountdownBox");
+  const btn = document.getElementById("btnRightCountdownTrigger");
+  if (!box || box.classList.contains("hidden")) return;
+  const opening = !box.classList.contains("popover-open");
+  box.classList.toggle("popover-open", opening);
+  btn?.classList.toggle("active", opening);
+  if (opening) {
+    requestAnimationFrame(() => positionRightCountdownPopover());
+  } else {
+    closeRightCountdownPopover();
+  }
+});
+document.addEventListener("click", (e) => {
+  const box = document.getElementById("rightCountdownBox");
+  if (!box || !box.classList.contains("popover-open")) return;
+  if (box.contains(e.target) || e.target.closest("#btnRightCountdownTrigger")) return;
+  closeRightCountdownPopover();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeRightCountdownPopover();
+});
+window.addEventListener("resize", positionRightCountdownPopover);
 function stepGuestCountdownMinutes(delta) {
   if (!els.countdownMinutesInput) return;
   let mins = parseInt(els.countdownMinutesInput.value || "5", 10);
   if (!Number.isFinite(mins)) mins = 5;
   mins = Math.max(1, Math.min(999, mins + delta));
   els.countdownMinutesInput.value = String(mins);
+  syncGuestRightCountdownMiniBadge();
 }
 document.getElementById("btnCountdownMinus")?.addEventListener("click", () => stepGuestCountdownMinutes(-1));
 document.getElementById("btnCountdownPlus")?.addEventListener("click", () => stepGuestCountdownMinutes(1));
@@ -6882,6 +7129,8 @@ if (els.btnStartCountdown) {
     if (!Number.isFinite(mins) || mins < 1) mins = 1;
     if (mins > 999) mins = 999;
     if (els.countdownMinutesInput) els.countdownMinutesInput.value = String(mins);
+    syncGuestRightCountdownMiniBadge();
+    closeRightCountdownPopover();
     guestCountdownEndsAtMs = Date.now() + mins * 60 * 1000;
     guestCountdownPausedSec = 0;
     guestCountdownBy = guestNameValue;
@@ -6894,10 +7143,13 @@ if (els.btnStartCountdown) {
   };
 }
 if (els.countdownMinutesInput) {
+  els.countdownMinutesInput.addEventListener("input", syncGuestRightCountdownMiniBadge);
+  els.countdownMinutesInput.addEventListener("change", syncGuestRightCountdownMiniBadge);
   els.countdownMinutesInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); els.btnStartCountdown?.click(); }
   });
 }
+syncGuestRightCountdownMiniBadge();
 if (els.btnPauseCountdown) {
   els.btnPauseCountdown.onclick = () => {
     if (!canGuestModerate()) return;
@@ -7421,6 +7673,10 @@ function syncGuestParticipantsUI() {
   const micMenu = document.getElementById("micQuickMenu");
   const camQuickBtn = document.getElementById("btnCamQuick");
   const camMenu = document.getElementById("camQuickMenu");
+  const shareQuickBtn = document.getElementById("btnShareQuick");
+  const shareMenu = document.getElementById("shareQuickMenu");
+  const volumeToggleBtn = document.getElementById("btnVolumeToggle");
+  const volumePop = document.getElementById("volumePopover");
   const dockMoreBtn = document.getElementById("btnDockMore");
   const dockMorePop = document.getElementById("dockMorePopover");
   const chatEmojiBtn = document.getElementById("btnChatEmoji");
@@ -7430,6 +7686,8 @@ function syncGuestParticipantsUI() {
     [
       [micMenu, micQuickBtn],
       [camMenu, camQuickBtn],
+      [shareMenu, shareQuickBtn],
+      [volumePop, volumeToggleBtn],
       [dockMorePop, dockMoreBtn],
       [chatEmojiPop, chatEmojiBtn],
     ].forEach(([pop, btn]) => {
@@ -7439,6 +7697,24 @@ function syncGuestParticipantsUI() {
       }
     });
   };
+  shareQuickBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = shareMenu?.classList.contains("hidden");
+    closeAllDockMenus(opening ? shareMenu : null);
+    if (shareMenu) {
+      shareMenu.classList.toggle("hidden", !opening);
+      shareQuickBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+  });
+  volumeToggleBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = volumePop?.classList.contains("hidden");
+    closeAllDockMenus(opening ? volumePop : null);
+    if (volumePop) {
+      volumePop.classList.toggle("hidden", !opening);
+      volumeToggleBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+  });
 
   function addMenuHeading(menu, text) {
     const h = document.createElement("div");
@@ -7604,7 +7880,7 @@ function syncGuestParticipantsUI() {
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".dock-split, #dockMoreWrap, .chat-emoji-wrap")) {
+    if (!e.target.closest(".dock-split, #dockMoreWrap, .chat-emoji-wrap, .volume-popover-wrap")) {
       closeAllDockMenus();
     }
   });
@@ -7991,6 +8267,7 @@ function syncGuestActionItemsUI(items) {
       ? "Acuerdos y responsables · Se incluyen en el Acta (.md)"
       : "Solo lectura · Acuerdos definidos por Host/Moderadores";
   }
+  document.getElementById("tasksEditorDetails")?.classList.toggle("hidden", !canEdit);
   document.getElementById("tasksComposer")?.classList.toggle("hidden", !canEdit);
 
   const sel = document.getElementById("taskAssigneeSelect");
@@ -8229,6 +8506,7 @@ function syncGuestAgendaUI(items) {
   const list = Array.isArray(items) ? items : [];
   const timerState = getGuestTimerState();
   document.getElementById("agendaModifiedDot")?.classList.toggle("hidden", list.length === 0);
+  document.getElementById("agendaEditorDetails")?.classList.toggle("hidden", !canEdit);
   document.getElementById("agendaToolsRow")?.classList.toggle("hidden", !canEdit);
   document.getElementById("agendaComposer")?.classList.toggle("hidden", !canEdit);
   const spkList = document.getElementById("agendaSpeakerOptions");
