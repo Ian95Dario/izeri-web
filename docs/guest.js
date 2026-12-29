@@ -2821,6 +2821,88 @@ const savedGuestName = localStorage.getItem("pydoit_guest_name") || "";
 els.guestName.value = savedGuestName;
 if (els.guestOnlyName) els.guestOnlyName.value = savedGuestName;
 showGuestStep("choice");
+const MAX_SIDEBAR_CAMS = 5;
+let camSidebarOffset = 0;
+let camRollLastCard = null;
+
+function positionCamRollFloats() {
+  const nextBtn = document.getElementById("btnCamRollNext");
+  if (!nextBtn || nextBtn.classList.contains("hidden") || !camRollLastCard || !camRollLastCard.offsetHeight) return;
+  nextBtn.style.top = `${Math.max(24, camRollLastCard.offsetTop + camRollLastCard.offsetHeight - 13)}px`;
+}
+
+function syncSidebarCamRoll(layoutCards, featured, isSidebarMode) {
+  const prevBtn = document.getElementById("btnCamRollPrev");
+  const nextBtn = document.getElementById("btnCamRollNext");
+  for (const c of els.videoGrid?.querySelectorAll(".video-card") || []) {
+    c.classList.remove("cam-roll-hidden");
+  }
+  camRollLastCard = null;
+  if (!isSidebarMode) {
+    camSidebarOffset = 0;
+    prevBtn?.classList.add("hidden");
+    nextBtn?.classList.add("hidden");
+    return;
+  }
+  const sidebarCards = layoutCards.filter((c) => c !== featured);
+  const total = sidebarCards.length;
+  if (total <= MAX_SIDEBAR_CAMS) {
+    camSidebarOffset = 0;
+    prevBtn?.classList.add("hidden");
+    nextBtn?.classList.add("hidden");
+    return;
+  }
+  const maxOffset = total - MAX_SIDEBAR_CAMS;
+  camSidebarOffset = Math.max(0, Math.min(camSidebarOffset, maxOffset));
+  for (let i = 0; i < total; i++) {
+    if (i < camSidebarOffset || i >= camSidebarOffset + MAX_SIDEBAR_CAMS) {
+      sidebarCards[i].classList.add("cam-roll-hidden");
+    }
+  }
+  const above = camSidebarOffset;
+  const below = maxOffset - camSidebarOffset;
+  if (prevBtn) {
+    prevBtn.classList.toggle("hidden", above <= 0);
+    prevBtn.textContent = `▲ +${above}`;
+    prevBtn.title = `Ver cámara anterior (${above} arriba)`;
+  }
+  if (nextBtn) {
+    nextBtn.classList.toggle("hidden", below <= 0);
+    nextBtn.textContent = `▼ +${below}`;
+    nextBtn.title = `Ver siguiente cámara (${below} abajo)`;
+  }
+  camRollLastCard = sidebarCards[Math.min(total - 1, camSidebarOffset + MAX_SIDEBAR_CAMS - 1)] || null;
+  positionCamRollFloats();
+  requestAnimationFrame(positionCamRollFloats);
+}
+
+document.getElementById("btnCamRollPrev")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (camSidebarOffset > 0) {
+    camSidebarOffset -= 1;
+    refreshStageLayout();
+  }
+});
+document.getElementById("btnCamRollNext")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  camSidebarOffset += 1;
+  refreshStageLayout();
+});
+els.videoGrid?.addEventListener("wheel", (e) => {
+  if (e.target.closest("#whiteboardCard, #bpmnCard")) return;
+  if (!e.target.closest(".cam-roll-float, .video-card:not(.is-featured):not(.is-compact)")) return;
+  if (!els.videoGrid.querySelector(".video-card.cam-roll-hidden")) return;
+  if (Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  camSidebarOffset += e.deltaY > 0 ? 1 : -1;
+  refreshStageLayout();
+}, { passive: false });
+if (typeof ResizeObserver === "function" && els.videoGrid) {
+  new ResizeObserver(() => positionCamRollFloats()).observe(els.videoGrid);
+}
+
 function refreshStageLayout() {
   if (!els.stageSection || !els.videoGrid) return;
   els.stageSection.setAttribute("data-layout", currentLayoutMode);
@@ -2854,6 +2936,8 @@ function refreshStageLayout() {
   for (const c of visibleCards) {
     c.classList.toggle("is-featured", c === featured);
   }
+  const isSidebarMode = layoutCards.length > 1 && (currentLayoutMode === "sidebar" || (currentLayoutMode === "auto" && fullScreenCards.length > 0));
+  syncSidebarCamRoll(layoutCards, featured, isSidebarMode);
   if (els.whiteboardCard && els.whiteboardCard.style.display !== "none" && typeof setWhiteboardToolsCollapsed === "function") {
     const wbIsFeatured = els.whiteboardCard.classList.contains("is-featured");
     if (wbLastFeaturedState !== wbIsFeatured) {

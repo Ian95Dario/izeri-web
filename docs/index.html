@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=61" />
+  <link rel="stylesheet" href="./guest.css?v=63" />
 </head>
 
 <body>
@@ -69,6 +69,10 @@
       <div id="videoGrid" class="video-grid">
         <button id="btnToggleCamSidebar" class="cam-sidebar-tab" type="button"
           title="Minimizar cámaras de la barra lateral" aria-expanded="true">›</button>
+        <button id="btnCamRollPrev" class="cam-roll-float is-prev hidden" type="button" title="Cámara anterior"
+          aria-label="Cámara anterior">▲</button>
+        <button id="btnCamRollNext" class="cam-roll-float is-next hidden" type="button" title="Siguiente cámara"
+          aria-label="Siguiente cámara">▼</button>
         <div class="video-card" id="localCard">
           <video id="localVideo" autoplay playsinline muted></video>
           <div id="localAvatar" class="video-placeholder">
@@ -1313,8 +1317,8 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./bpmn.js?v=61"></script>
-  <script src="./guest.js?v=61"></script>
+  <script src="./bpmn.js?v=63"></script>
+  <script src="./guest.js?v=63"></script>
 </body>
 
 </html>

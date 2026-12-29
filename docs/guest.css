@@ -517,8 +517,67 @@ body {
   grid-template-columns: 1fr;
 }
 .stage.cam-sidebar-collapsed[data-layout="sidebar"]:not(.single-tile) .video-card:not(.is-featured):not(.is-compact),
-.stage.cam-sidebar-collapsed[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):not(.is-compact) {
+.stage.cam-sidebar-collapsed[data-layout="auto"].has-screen:not(.single-tile) .video-card:not(.is-featured):not(.is-compact),
+.stage.cam-sidebar-collapsed .cam-roll-float {
   display: none !important;
+}
+
+.cam-roll-float {
+  display: none;
+  position: absolute;
+  right: 124px;
+  transform: translateX(50%);
+  z-index: 14;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  opacity: 0.82;
+  transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.cam-roll-float.is-prev {
+  top: 4px;
+}
+
+.cam-roll-float.hidden {
+  display: none !important;
+}
+
+@media (min-width: 721px) {
+  .stage[data-layout="sidebar"]:not(.single-tile) .cam-roll-float:not(.hidden),
+  .stage[data-layout="auto"].has-screen:not(.single-tile) .cam-roll-float:not(.hidden) {
+    display: inline-flex;
+  }
+
+  .stage[data-layout="sidebar"]:not(.single-tile) .video-card.cam-roll-hidden,
+  .stage[data-layout="auto"].has-screen:not(.single-tile) .video-card.cam-roll-hidden {
+    display: none !important;
+  }
+}
+
+.video-grid:has(.video-card:not(.is-featured):not(.is-compact):hover) .cam-roll-float,
+.cam-roll-float:hover,
+.cam-roll-float:focus-visible {
+  opacity: 1;
+}
+
+.cam-roll-float:hover {
+  background: rgba(37, 99, 235, 0.92);
+  border-color: #60a5fa;
+  color: #fff;
 }
 
 .video-card {
@@ -1196,7 +1255,8 @@ body:has(.entry-overlay:not(.hidden)) {
 }
 
 @media (max-width: 720px) {
-  .cam-sidebar-tab {
+  .cam-sidebar-tab,
+  .cam-roll-float {
     display: none !important;
   }
 
