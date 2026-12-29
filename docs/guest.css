@@ -162,16 +162,77 @@ body {
 .sidebar-top-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+}
+
+.sidebar-top-left {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  flex: 0 1 320px;
+  min-width: 220px;
 }
 
 .sidebar-tabs {
   display: grid;
-  flex: 0 1 260px;
+  flex: 1 1 auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 11px;
   padding: 4px;
+}
+
+.guest-profile-card {
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+
+.guest-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dash-card-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guest-profile-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.guest-profile-name {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #f8fafc;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tab-btn {
@@ -208,7 +269,7 @@ body {
 }
 
 .container #guestProfilePanel {
-  max-width: 420px;
+  max-width: 520px;
 }
 
 .container.sidebar-collapsed .sidebar-menu-btn {
@@ -1177,6 +1238,8 @@ body {
 }
 
 .avatar-circle {
+  position: relative;
+  overflow: hidden;
   width: 68px;
   height: 68px;
   border-radius: 50%;
@@ -1188,6 +1251,133 @@ body {
   color: #e2ecff;
   background: linear-gradient(135deg, #2563eb 0%, #0f766e 100%);
   border: 2px solid rgba(255, 255, 255, 0.14);
+}
+
+.avatar-circle img.avatar-img,
+.participant-avatar img.avatar-img,
+.chat-msg-avatar img.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 50%;
+}
+
+.participant-avatar,
+.chat-msg-avatar {
+  position: relative;
+  overflow: hidden;
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-msg-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2563eb 0%, #0f766e 100%);
+  color: #e2ecff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.mini-avatar-btn {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  font-size: 0.72rem;
+  cursor: pointer;
+  flex: 0 0 auto;
+  box-shadow: none;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.mini-avatar-btn:hover {
+  transform: scale(1.06);
+  border-color: #93c5fd;
+}
+
+.guest-profile-inline .guest-profile-name {
+  flex: 1 1 auto;
+}
+
+.avatar-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  margin-bottom: 6px;
+}
+
+.avatar-picker-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.avatar-picker-preview {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  font-size: 1.25rem;
+}
+
+.avatar-picker-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.avatar-picker-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.avatar-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.avatar-preset-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.avatar-preset-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.avatar-preset-btn.is-selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .avatar-status {

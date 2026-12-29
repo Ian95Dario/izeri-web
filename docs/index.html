@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=79" />
+  <link rel="stylesheet" href="./guest.css?v=83" />
 </head>
 
 <body>
@@ -761,6 +761,18 @@
                   <input id="chkShareAudio" type="checkbox" checked />
                   <span>🔊 Incluir audio</span>
                 </label>
+                <div class="dock-menu-sep"></div>
+                <div class="dock-menu-title">Optimizar pantalla para</div>
+                <div class="dock-share-modes" role="radiogroup" aria-label="Modo de pantalla compartida">
+                  <button id="btnShareModeDetail" class="dock-menu-item is-selected" data-share-mode="detail" type="button">
+                    <span class="dock-menu-item-label">📄 Texto nítido (15 fps)</span>
+                    <span class="dock-share-check">✓</span>
+                  </button>
+                  <button id="btnShareModeMotion" class="dock-menu-item" data-share-mode="motion" type="button">
+                    <span class="dock-menu-item-label">🎬 Video fluido (30 fps)</span>
+                    <span class="dock-share-check"></span>
+                  </button>
+                </div>
               </div>
             </div>
             <span class="dock-group-sep" aria-hidden="true"></span>
@@ -861,27 +873,31 @@
 
     <aside id="docsGuestSidebar" class="sidebar hidden">
       <div class="sidebar-top-row">
-        <button id="btnDocsSidebarMenu" class="btn sidebar-menu-btn" type="button" title="Contraer o expandir Mi perfil"
-          aria-expanded="true">☰</button>
-        <div class="sidebar-tabs" style="grid-template-columns:1fr">
-          <button class="tab-btn active" type="button">Mi perfil</button>
+        <div class="sidebar-top-left">
+          <button id="btnDocsSidebarMenu" class="btn sidebar-menu-btn" type="button" title="Contraer o expandir Mi perfil"
+            aria-expanded="true">☰</button>
+          <div class="sidebar-tabs" style="grid-template-columns:1fr">
+            <button class="tab-btn active" type="button">Mi perfil</button>
+          </div>
         </div>
       </div>
 
-      <div id="guestProfilePanel" class="card" style="padding:14px">
-        <div class="stack" style="gap:10px">
-          <label class="muted" style="font-size:0.78rem">Nombre de usuario</label>
-          <div id="guestProfileViewRow" class="row-input-btn">
-            <div id="guestProfileNameText" style="font-size:0.95rem;font-weight:600;color:#f8fafc;padding:6px 2px">-
-            </div>
-            <button id="btnGuestEditName" class="btn" type="button">✏️ Editar</button>
-          </div>
-          <div id="guestProfileEditRow" class="stack hidden">
-            <input id="guestProfileNameInput" type="text" placeholder="Tu nombre de usuario" />
-            <div class="row-input-btn" style="grid-template-columns:1fr 1fr">
-              <button id="btnGuestCancelName" class="btn" type="button">Cancelar</button>
-              <button id="btnGuestSaveName" class="btn primary" type="button">Guardar</button>
-            </div>
+      <div id="guestProfilePanel" class="card guest-profile-card">
+        <div class="guest-profile-head">
+          <span class="dash-card-title">👤 Mi perfil</span>
+          <span class="muted" style="font-size:0.76rem">Nombre visible en la llamada</span>
+        </div>
+        <div id="guestProfileViewRow" class="guest-profile-inline">
+          <button id="btnGuestAvatarPick" class="avatar-circle mini-avatar-btn" type="button"
+            title="Cambiar imagen de perfil">-</button>
+          <div id="guestProfileNameText" class="guest-profile-name">-</div>
+          <button id="btnGuestEditName" class="btn subtle" type="button">✏️ Editar</button>
+        </div>
+        <div id="guestProfileEditRow" class="stack hidden">
+          <input id="guestProfileNameInput" type="text" placeholder="Tu nombre de usuario" />
+          <div class="row-input-btn" style="grid-template-columns:1fr 1fr">
+            <button id="btnGuestCancelName" class="btn" type="button">Cancelar</button>
+            <button id="btnGuestSaveName" class="btn primary" type="button">Guardar</button>
           </div>
         </div>
       </div>
@@ -1188,6 +1204,22 @@
       </div>
 
       <div id="cfgTab-devices" class="settings-panel active">
+        <div class="avatar-picker-section">
+          <div class="avatar-picker-preview-row">
+            <div id="cfgAvatarPreview" class="avatar-circle avatar-picker-preview">IN</div>
+            <div class="avatar-picker-info">
+              <div class="cfg-subhead" style="margin:0">Imagen de perfil</div>
+              <span class="hint" style="margin:0;font-size:0.74rem">Visible con cámara apagada, en Participantes y en Chat</span>
+              <div class="avatar-picker-btns">
+                <button id="btnUploadAvatar" class="btn primary subtle-btn" type="button">📷 Subir foto</button>
+                <button id="btnClearAvatar" class="btn subtle-btn" type="button">✕ Quitar</button>
+                <input id="cfgAvatarFile" type="file" accept="image/png,image/jpeg,image/webp,image/*" class="hidden" />
+              </div>
+            </div>
+          </div>
+          <div id="cfgAvatarPresets" class="avatar-presets-row" role="radiogroup" aria-label="Avatares rápidos"></div>
+        </div>
+
         <div class="cfg-row-head">
           <label for="cfgCamSelect">Cámara</label>
           <button id="btnCfgRefreshDevices" class="btn subtle-btn" type="button">🔄 Detectar dispositivos</button>
@@ -1242,6 +1274,14 @@
       </div>
 
       <div id="cfgTab-recording" class="settings-panel">
+        <label for="cfgQualitySelect">Calidad de envío de video</label>
+        <select id="cfgQualitySelect">
+          <option value="auto">Automático (adaptativo según red)</option>
+          <option value="ultra">Ultra (1080p · 30 fps)</option>
+          <option value="high">Alta (720p · 30 fps)</option>
+          <option value="medium">Media (480p · 24 fps)</option>
+          <option value="low">Baja (360p · 15 fps)</option>
+        </select>
         <div class="cfg-checks">
           <label class="checkbox-row"><input id="cfgJoinMicAuto" type="checkbox" /> Activar micrófono automáticamente al
             conectarme</label>
@@ -1422,8 +1462,8 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./bpmn.js?v=79"></script>
-  <script src="./guest.js?v=79"></script>
+  <script src="./bpmn.js?v=83"></script>
+  <script src="./guest.js?v=83"></script>
 </body>
 
 </html>

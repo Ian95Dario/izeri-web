@@ -1,10 +1,10 @@
-const CACHE_NAME = "izeri-v79";
+const CACHE_NAME = "izeri-v83";
 const ASSETS = [
   "./",
   "./index.html",
-  "./guest.css?v=79",
-  "./bpmn.js?v=79",
-  "./guest.js?v=79",
+  "./guest.css?v=83",
+  "./bpmn.js?v=83",
+  "./guest.js?v=83",
   "./nostr-crypto.js",
   "./logo.png",
   "./pydoit-logo.png",

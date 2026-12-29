@@ -187,7 +187,7 @@ const DEFAULT_SETTINGS = {
   notifyToasts: true, notifySound: false, reactionSounds: true,
   doorSounds: true, countdownWarn: true, followPresenter: false,
   captionLang: "es-MX",
-  screenFitDefault: "contain", localPreviewCompact: true, enableShortcuts: true, pushToTalk: true,
+  screenFitDefault: "contain", localPreviewCompact: true, videoQualityMode: "auto", screenShareMode: "detail", enableShortcuts: true, pushToTalk: true,
   turnUrl: "", turnUser: "", turnPass: "",
 };
 function loadAppSettings() {
@@ -201,6 +201,100 @@ let appSettings = loadAppSettings();
 const remoteCards = new Map();
 const remoteScreens = new Map();
 const peerNames = new Map();
+const peerAvatars = new Map();
+const AVATAR_PRESETS = [
+  { id: "cat", emoji: "🐱", bg: "linear-gradient(135deg, #f59e0b, #ea580c)" },
+  { id: "fox", emoji: "🦊", bg: "linear-gradient(135deg, #ef4444, #d97706)" },
+  { id: "owl", emoji: "🦉", bg: "linear-gradient(135deg, #8b5cf6, #4f46e5)" },
+  { id: "panda", emoji: "🐼", bg: "linear-gradient(135deg, #10b981, #0f766e)" },
+  { id: "bot", emoji: "🤖", bg: "linear-gradient(135deg, #06b6d4, #2563eb)" },
+  { id: "astro", emoji: "👩‍🚀", bg: "linear-gradient(135deg, #3b82f6, #7c3aed)" },
+  { id: "dev", emoji: "💻", bg: "linear-gradient(135deg, #0ea5e9, #1d4ed8)" },
+  { id: "star", emoji: "⭐", bg: "linear-gradient(135deg, #eab308, #ca8a04)" },
+];
+function sanitizeAvatarValue(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 49152) return "";
+  if (/^preset:[a-z0-9_-]{1,20}$/.test(s)) return s;
+  if (/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]{8,}$/.test(s)) return s;
+  return "";
+}
+let myAvatarValue = sanitizeAvatarValue(localStorage.getItem("pydoit_guest_avatar") || "");
+function getPeerAvatar(peerId) {
+  if (!peerId) return "";
+  if (peerId === selfId) return myAvatarValue;
+  return sanitizeAvatarValue(peerAvatars.get(peerId) || "");
+}
+function applyAvatarToEl(el, displayName, avatarVal) {
+  if (!el) return;
+  const clean = sanitizeAvatarValue(avatarVal);
+  el.textContent = "";
+  el.style.background = "";
+  el.classList.remove("is-preset");
+  if (clean.startsWith("preset:")) {
+    const id = clean.slice("preset:".length);
+    const preset = AVATAR_PRESETS.find((p) => p.id === id);
+    if (preset) {
+      el.style.background = preset.bg;
+      el.textContent = preset.emoji;
+      el.classList.add("is-preset");
+      return;
+    }
+  }
+  if (clean.startsWith("data:image/")) {
+    const img = document.createElement("img");
+    img.className = "avatar-img";
+    img.alt = "";
+    img.src = clean;
+    el.appendChild(img);
+    return;
+  }
+  el.textContent = initials(displayName);
+}
+async function compressAvatarFile(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+    const sw = img.naturalWidth || img.width || 128;
+    const sh = img.naturalHeight || img.height || 128;
+    const side = Math.min(sw, sh);
+    const sx = Math.max(0, Math.floor((sw - side) / 2));
+    const sy = Math.max(0, Math.floor((sh - side) / 2));
+    const tryEncode = (px, mime, q) => {
+      const c = document.createElement("canvas"); c.width = px; c.height = px;
+      c.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, px, px);
+      return c.toDataURL(mime, q);
+    };
+    let out = tryEncode(128, "image/webp", 0.82);
+    if (out.length > 44000 || !out.startsWith("data:image/webp")) out = tryEncode(128, "image/jpeg", 0.8);
+    if (out.length > 44000) out = tryEncode(96, "image/jpeg", 0.72);
+    return sanitizeAvatarValue(out);
+  } finally { URL.revokeObjectURL(url); }
+}
+function refreshAllAvatarsUI() {
+  const selfName = guestNameValue || "Invitado";
+  applyAvatarToEl(els.localAvatarCircle, selfName, myAvatarValue);
+  applyAvatarToEl(document.getElementById("cfgAvatarPreview"), selfName, myAvatarValue);
+  applyAvatarToEl(document.getElementById("btnGuestAvatarPick"), selfName, myAvatarValue);
+  document.querySelectorAll("#cfgAvatarPresets [data-avatar-preset]").forEach((b) => {
+    b.classList.toggle("is-selected", myAvatarValue === `preset:${b.dataset.avatarPreset}`);
+  });
+  const clearBtn = document.getElementById("btnClearAvatar");
+  if (clearBtn) clearBtn.disabled = !myAvatarValue;
+  for (const [peerId, entry] of remoteCards.entries()) {
+    applyAvatarToEl(entry.avatarCircle, getRemoteDisplayName(peerId), getPeerAvatar(peerId));
+  }
+  document.querySelectorAll("#chatMessages .chat-msg[data-sender-id]").forEach((msgEl) => {
+    const avEl = msgEl.querySelector(".chat-msg-avatar");
+    const sid = msgEl.dataset.senderId || "";
+    const sname = msgEl.dataset.senderName || sid;
+    applyAvatarToEl(avEl, sname, getPeerAvatar(sid));
+  });
+  if (document.getElementById("participantsModal") && !document.getElementById("participantsModal").classList.contains("hidden")) {
+    renderGuestParticipantsModal(true);
+  }
+}
 const peerStatsMap = new Map();
 const guestAttendance = new Map();
 const seenChatIds = new Set();
@@ -283,6 +377,7 @@ const els = {
   cfgNoise: document.getElementById("cfgNoise"),
   cfgAgc: document.getElementById("cfgAgc"),
   cfgMirror: document.getElementById("cfgMirror"),
+  cfgQualitySelect: document.getElementById("cfgQualitySelect"),
   cfgJoinMicAuto: document.getElementById("cfgJoinMicAuto"),
   cfgJoinCamAuto: document.getElementById("cfgJoinCamAuto"),
   cfgRecQuality: document.getElementById("cfgRecQuality"),
@@ -691,6 +786,7 @@ function teardownPeerConnection() {
   for (const entry of remoteScreens.values()) entry.card.remove();
   remoteScreens.clear();
   peerNames.clear();
+  peerAvatars.clear();
   knownGuestPeerIds = null;
   latestSharedNotesText = "";
   latestSharedNotesList = [];
@@ -880,6 +976,9 @@ function wireControlChannel(dc) {
       metrics: buildGuestMetrics(),
       peerList: [],
     });
+    if (myAvatarValue) {
+      sendControl({ type: "avatar-sync", from: selfId, name: guestNameValue, avatar: myAvatarValue });
+    }
     if (screenStream) {
       const st = screenStream.getVideoTracks()[0];
       if (st) {
@@ -927,6 +1026,7 @@ function wireControlChannel(dc) {
             if (st) peerStatsMap.set(id, st);
           }
         }
+        if (typeof evaluateGuestVideoQuality === "function") evaluateGuestVideoQuality();
         if (cm.peerNames) {
           for (const [id, name] of Object.entries(cm.peerNames)) {
             if (name) {
@@ -1109,6 +1209,14 @@ function wireControlChannel(dc) {
         break;
 
       case "mod-sync":
+        if (cm.peerAvatars && typeof cm.peerAvatars === "object") {
+          for (const [id, av] of Object.entries(cm.peerAvatars)) {
+            if (!id || id === selfId) continue;
+            const clean = sanitizeAvatarValue(av);
+            if (clean) peerAvatars.set(id, clean);
+          }
+          refreshAllAvatarsUI();
+        }
         if (Array.isArray(cm.modWhitelist)) guestWhitelist = cm.modWhitelist.map((e) => normalizeGuestEmail(e)).filter(Boolean);
         if (typeof cm.enabled === "boolean") guestHasModSecret = cm.enabled;
         if (Array.isArray(cm.moderators)) {
@@ -1257,6 +1365,15 @@ function wireControlChannel(dc) {
 
       case "bpmn":
         bpmnController?.applyRemote?.(cm.text || "");
+        break;
+
+      case "avatar-sync":
+        if (cm.from && cm.from !== selfId) {
+          const clean = sanitizeAvatarValue(cm.avatar);
+          if (clean) peerAvatars.set(cm.from, clean);
+          else peerAvatars.delete(cm.from);
+          refreshAllAvatarsUI();
+        }
         break;
 
       case "room-closed":
@@ -1600,7 +1717,7 @@ function updateRemoteLabels() {
     recordGuestAttendance(peerId, name);
     entry.nameEl.textContent = name;
     entry.nameEl.title = email || "";
-    entry.avatarCircle.textContent = initials(name);
+    applyAvatarToEl(entry.avatarCircle, name, getPeerAvatar(peerId));
     if (entry.roleTagEl) {
       const isTargetHost = peerId === hostPeerId;
       const isMod = !isTargetHost && guestModerators.has(peerId);
@@ -1642,7 +1759,7 @@ function createRemoteCard(peerId) {
   placeholder.className = "video-placeholder";
   const avatarCircle = document.createElement("div");
   avatarCircle.className = "avatar-circle";
-  avatarCircle.textContent = initials(displayName);
+  applyAvatarToEl(avatarCircle, displayName, getPeerAvatar(peerId));
   const avatarStatus = document.createElement("div");
   avatarStatus.className = "avatar-status";
   avatarStatus.textContent = "Sin cámara";
@@ -2067,15 +2184,23 @@ function appendChatMessage(msg) {
   if (empty) empty.remove();
 
   const isSelf = msg.from === selfId;
+  const senderName = isSelf ? (guestNameValue || "Tú") : (msg.name || peerNames.get(msg.from) || msg.from);
   const box = document.createElement("div");
   const msgRoom = msg.room || "";
   box.dataset.room = msgRoom;
+  box.dataset.senderId = msg.from || "";
+  box.dataset.senderName = senderName;
   box.className = isSelf ? "chat-msg self" : "chat-msg";
   if (msgRoom !== getGuestBreakoutRoom()) box.classList.add("hidden");
   const t = msg.ts ? new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   const meta = document.createElement("div");
   meta.className = "chat-meta";
-  meta.textContent = `${isSelf ? "Tú" : msg.name} · ${t}`;
+  const av = document.createElement("span");
+  av.className = "chat-msg-avatar";
+  applyAvatarToEl(av, senderName, getPeerAvatar(msg.from || ""));
+  const metaTxt = document.createElement("span");
+  metaTxt.textContent = `${isSelf ? "Tú" : msg.name} · ${t}`;
+  meta.append(av, metaTxt);
   const body = document.createElement("div");
   body.textContent = msg.text;
   box.appendChild(meta);
@@ -2144,7 +2269,7 @@ function syncLocalMediaUI() {
   }
   els.btnCamLabel.textContent = camOn ? "Apagar cámara" : "Encender cámara";
   els.localAvatar.classList.toggle("hidden", camOn);
-  els.localAvatarCircle.textContent = initials(guestNameValue);
+  refreshAllAvatarsUI();
   els.localLabel.textContent = `${guestNameValue} (Tú)`;
   els.localLabel.title = guestEmailValue || "";
   if (els.prejoinVideo) {
@@ -2180,8 +2305,126 @@ function buildAudioConstraints() {
   if (appSettings.micDeviceId) c.deviceId = { exact: appSettings.micDeviceId };
   return c;
 }
+const GUEST_QUALITY_PRESETS = {
+  ultra: { profile: "ultra", maxWidth: 1920, maxHeight: 1080, maxFps: 30, maxBitrateKbps: 2500, scaleDownBy: 1.0 },
+  high: { profile: "high", maxWidth: 1280, maxHeight: 720, maxFps: 30, maxBitrateKbps: 1500, scaleDownBy: 1.0 },
+  medium: { profile: "medium", maxWidth: 854, maxHeight: 480, maxFps: 24, maxBitrateKbps: 650, scaleDownBy: 1.5 },
+  low: { profile: "low", maxWidth: 640, maxHeight: 360, maxFps: 15, maxBitrateKbps: 280, scaleDownBy: 2.0 },
+};
+let guestCurrentQuality = { ...GUEST_QUALITY_PRESETS.high };
+let guestQualityChangedAt = 0;
+
+function preferTransceiverCodecs(transceiver, preferH264) {
+  if (typeof transceiver?.setCodecPreferences !== "function" || typeof RTCRtpSender === "undefined" || !RTCRtpSender.getCapabilities) return;
+  const caps = RTCRtpSender.getCapabilities("video")?.codecs || [];
+  if (!caps.length) return;
+  const h264Hi = caps.filter((c) => /h264/i.test(c.mimeType) && /42e01f|42001f/i.test(c.sdpFmtpLine || ""));
+  const h264Other = caps.filter((c) => /h264/i.test(c.mimeType) && !/42e01f|42001f/i.test(c.sdpFmtpLine || ""));
+  const vp8 = caps.filter((c) => /vp8/i.test(c.mimeType));
+  const rtx = caps.filter((c) => /rtx/i.test(c.mimeType));
+  const preferred = preferH264
+    ? [...h264Hi, ...h264Other, ...vp8, ...rtx]
+    : [...vp8, ...h264Hi, ...h264Other, ...rtx];
+  if (preferred.length > 0) {
+    try { transceiver.setCodecPreferences(preferred); } catch (_) { }
+  }
+}
+
+async function applySenderParams(sender, maxBitrateKbps, maxFramerate, scaleDownBy, degradationPreference) {
+  if (!sender || typeof sender.getParameters !== "function") return;
+  const params = sender.getParameters();
+  if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+  params.encodings[0].maxBitrate = maxBitrateKbps * 1000;
+  params.encodings[0].maxFramerate = maxFramerate;
+  if (scaleDownBy && scaleDownBy >= 1.0) params.encodings[0].scaleResolutionDownBy = scaleDownBy;
+  if (degradationPreference) params.degradationPreference = degradationPreference;
+  try {
+    await sender.setParameters(params);
+  } catch (_) {
+    if (degradationPreference) {
+      delete params.degradationPreference;
+      await sender.setParameters(params);
+    }
+  }
+}
+
+async function applyGuestScreenShareQuality(sender, track, baseQuality) {
+  if (!sender && !track) return;
+  const mode = appSettings.screenShareMode === "motion" ? "motion" : "detail";
+  if (track && "contentHint" in track) track.contentHint = mode;
+  const targetFps = mode === "motion" ? 30 : 15;
+  const profile = baseQuality?.profile || "high";
+  const targetKbps = profile === "low"
+    ? (mode === "motion" ? 1600 : 1200)
+    : (profile === "medium" ? (mode === "motion" ? 2200 : 1600) : (mode === "motion" ? 2800 : 2200));
+  const degPref = mode === "detail" ? "maintain-resolution" : "balanced";
+  if (track && typeof track.applyConstraints === "function") {
+    await track.applyConstraints({
+      width: { ideal: 1920, max: 1920 },
+      height: { ideal: 1080, max: 1080 },
+      frameRate: { ideal: targetFps, max: targetFps },
+    }).catch(() => { });
+  }
+  if (sender) await applySenderParams(sender, targetKbps, targetFps, 1.0, degPref).catch(() => { });
+}
+
+async function applyGuestVideoQuality(q = guestCurrentQuality) {
+  if (!q) return;
+  if (localStream) {
+    const camTrack = localStream.getVideoTracks()[0];
+    if (camTrack) {
+      if ("contentHint" in camTrack) camTrack.contentHint = "motion";
+      if (typeof camTrack.applyConstraints === "function") {
+        await camTrack.applyConstraints({
+          width: { ideal: q.maxWidth },
+          height: { ideal: q.maxHeight },
+          frameRate: { ideal: q.maxFps },
+        }).catch(() => { });
+      }
+    }
+  }
+  if (videoSender) {
+    await applySenderParams(videoSender, q.maxBitrateKbps, q.maxFps, q.scaleDownBy, "maintain-framerate").catch(() => { });
+  }
+  if (screenSender || screenStream) {
+    const sTrack = screenStream?.getVideoTracks?.()[0] || null;
+    await applyGuestScreenShareQuality(screenSender, sTrack, q).catch(() => { });
+  }
+}
+
+function evaluateGuestVideoQuality(forceImmediate = false) {
+  const mode = appSettings.videoQualityMode || "auto";
+  let next;
+  if (mode !== "auto" && GUEST_QUALITY_PRESETS[mode]) {
+    next = { ...GUEST_QUALITY_PRESETS[mode] };
+  } else {
+    const m = peerStatsMap.get(selfId) || {};
+    const loss = Number(m.packetLossPct || 0);
+    const rtt = Number(m.rttMs || 0);
+    const up = Number(m.uploadMbps || 0);
+    const jit = Number(m.jitterMs || 0);
+    if (loss >= 6.0 || rtt >= 300 || (up > 0 && up < 2.0)) next = { ...GUEST_QUALITY_PRESETS.low };
+    else if (loss >= 2.0 || rtt >= 150 || (up > 0 && up < 5.0) || jit >= 35) next = { ...GUEST_QUALITY_PRESETS.medium };
+    else next = { ...GUEST_QUALITY_PRESETS.high };
+    const rank = { low: 1, medium: 2, high: 3, ultra: 4 };
+    if (!forceImmediate && guestCurrentQuality && rank[next.profile] > rank[guestCurrentQuality.profile]) {
+      if (Date.now() - guestQualityChangedAt < 8000) next = guestCurrentQuality;
+    }
+  }
+  if (next.profile !== guestCurrentQuality?.profile || forceImmediate) {
+    guestCurrentQuality = next;
+    guestQualityChangedAt = Date.now();
+    applyGuestVideoQuality(next).catch(() => { });
+  }
+}
+
 function buildVideoConstraints() {
-  const c = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  const highRes = (guestCurrentQuality?.maxHeight || 0) >= 1080 || appSettings.videoQualityMode === "ultra";
+  const c = {
+    width: { ideal: highRes ? 1920 : 1280 },
+    height: { ideal: highRes ? 1080 : 720 },
+    frameRate: { ideal: 30 },
+  };
   if (appSettings.camDeviceId) c.deviceId = { exact: appSettings.camDeviceId };
   return c;
 }
@@ -2224,11 +2467,15 @@ async function startCam() {
       if (trans) {
         await trans.sender.replaceTrack(outTrack);
         if (track.kind === "audio") audioSender = trans.sender;
-        if (track.kind === "video") videoSender = trans.sender;
+        if (track.kind === "video") { videoSender = trans.sender; preferTransceiverCodecs(trans, true); }
       } else {
         const sender = pc.addTrack(outTrack, localStream);
         if (track.kind === "audio") audioSender = sender;
-        if (track.kind === "video") videoSender = sender;
+        if (track.kind === "video") {
+          videoSender = sender;
+          const tr = pc.getTransceivers?.().find((t) => t.sender === sender);
+          preferTransceiverCodecs(tr, true);
+        }
         addedNew = true;
       }
     }
@@ -2236,6 +2483,7 @@ async function startCam() {
   els.localVideo.srcObject = localStream;
   startMicMeter(localStream);
   if (addedNew) await renegotiateWithHost();
+  evaluateGuestVideoQuality(true);
   syncLocalMediaUI();
 }
 
@@ -2380,25 +2628,30 @@ els.btnScreen.onclick = async () => {
       autoGainControl: false,
     };
     if (sup.restrictOwnAudio) displayAudioCfg.restrictOwnAudio = true;
+    const targetFps = appSettings.screenShareMode === "motion" ? 30 : 15;
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30 } },
+        video: {
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: targetFps, max: targetFps },
+        },
         audio: wantAudio ? displayAudioCfg : false,
       });
     } catch (audioCfgErr) {
       if (wantAudio && audioCfgErr && (audioCfgErr.name === "OverconstrainedError" || audioCfgErr.name === "TypeError")) {
         stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: { ideal: 30 } },
+          video: { frameRate: { ideal: targetFps } },
           audio: { echoCancellation: true },
-        }).catch(() => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true }));
+        }).catch(() => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: targetFps } }, audio: true }));
       } else {
         throw audioCfgErr;
       }
     }
     const track = stream.getVideoTracks()[0];
     if (!track) return;
-    if ("contentHint" in track) track.contentHint = "detail";
+    if ("contentHint" in track) track.contentHint = appSettings.screenShareMode === "motion" ? "motion" : "detail";
     if (wantAudio && stream.getAudioTracks().length === 0) {
       showToast("ℹ️ Pantalla compartida sin audio (en el selector elige pestaña o 'Toda la pantalla' con audio del sistema)", true);
     } else if (wantAudio && track.getSettings?.().displaySurface === "monitor" && !sup.restrictOwnAudio) {
@@ -2419,17 +2672,7 @@ els.btnScreen.onclick = async () => {
     if (pc) {
       sendControl({ type: "screen-track", from: selfId, trackId: track.id, streamId: stream.id });
       const screenTrans = pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
-      if (typeof screenTrans?.setCodecPreferences === "function" && RTCRtpSender.getCapabilities) {
-        const caps = RTCRtpSender.getCapabilities("video")?.codecs || [];
-        const preferred = caps.filter((c) => /vp8/i.test(c.mimeType)).concat(
-          caps.filter((c) => /h264/i.test(c.mimeType) && /42e01f|42001f/i.test(c.sdpFmtpLine || ""))
-        ).concat(
-          caps.filter((c) => /rtx/i.test(c.mimeType))
-        );
-        if (preferred.length > 0) {
-          try { screenTrans.setCodecPreferences(preferred); } catch (_) { }
-        }
-      }
+      preferTransceiverCodecs(screenTrans, false);
       screenSender = screenTrans.sender;
       const sAudio = stream.getAudioTracks()[0];
       if (sAudio) {
@@ -2437,6 +2680,7 @@ els.btnScreen.onclick = async () => {
         screenAudioSender = saTrans.sender;
       }
       await renegotiateWithHost();
+      applyGuestScreenShareQuality(screenSender, track, guestCurrentQuality).catch(() => { });
     }
   } catch (err) {
     if (err && err.name !== "NotAllowedError" && err.name !== "AbortError") {
@@ -5054,6 +5298,7 @@ function syncSettingsModalInputs() {
   if (els.cfgMirror) els.cfgMirror.checked = appSettings.mirrorLocalCam !== false;
   if (typeof syncVirtualBgPickerUI === "function") syncVirtualBgPickerUI();
   if (els.cfgCaptionLang) els.cfgCaptionLang.value = appSettings.captionLang || "es-MX";
+  if (els.cfgQualitySelect) els.cfgQualitySelect.value = appSettings.videoQualityMode || "auto";
   if (els.cfgJoinMicAuto) els.cfgJoinMicAuto.checked = Boolean(appSettings.joinMicAuto);
   if (els.cfgJoinCamAuto) els.cfgJoinCamAuto.checked = Boolean(appSettings.joinCamAuto);
   if (els.cfgRecQuality) els.cfgRecQuality.value = appSettings.recQuality || "720p";
@@ -5123,6 +5368,7 @@ async function switchLocalCameraDeviceIfLive() {
     if (oldTrack !== rawCamTrack) oldTrack.stop();
     els.localVideo.srcObject = localStream;
     if (videoSender) await videoSender.replaceTrack(outTrack).catch(() => { });
+    evaluateGuestVideoQuality(true);
     syncLocalMediaUI();
   } catch (err) { showToast("No se pudo cambiar la cámara: " + err.message, true); }
 }
@@ -5150,8 +5396,54 @@ document.querySelectorAll(".settings-tab").forEach((tab) => {
   });
 });
 function closeSettingsModal() { els.settingsModal?.classList.add("hidden"); }
+function updateGuestLocalAvatar(nextVal) {
+  myAvatarValue = sanitizeAvatarValue(nextVal);
+  localStorage.setItem("pydoit_guest_avatar", myAvatarValue);
+  refreshAllAvatarsUI();
+  if (controlDC && controlDC.readyState === "open") {
+    sendControl({ type: "avatar-sync", from: selfId, name: guestNameValue, avatar: myAvatarValue });
+  }
+}
+(() => {
+  const presetsBox = document.getElementById("cfgAvatarPresets");
+  if (presetsBox && !presetsBox.children.length) {
+    for (const p of AVATAR_PRESETS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "avatar-preset-btn";
+      btn.dataset.avatarPreset = p.id;
+      btn.style.background = p.bg;
+      btn.textContent = p.emoji;
+      btn.title = `Avatar ${p.id}`;
+      btn.onclick = () => updateGuestLocalAvatar(`preset:${p.id}`);
+      presetsBox.appendChild(btn);
+    }
+  }
+  const fileIn = document.getElementById("cfgAvatarFile");
+  document.getElementById("btnUploadAvatar")?.addEventListener("click", () => fileIn?.click());
+  fileIn?.addEventListener("change", async () => {
+    const f = fileIn.files?.[0];
+    fileIn.value = "";
+    if (!f) return;
+    try {
+      const dataUrl = await compressAvatarFile(f);
+      if (!dataUrl) { showToast("No se pudo procesar la imagen seleccionada", true); return; }
+      updateGuestLocalAvatar(dataUrl);
+      showToast("📷 Imagen de perfil actualizada", true);
+    } catch (_) { showToast("Error cargando imagen de perfil", true); }
+  });
+  document.getElementById("btnClearAvatar")?.addEventListener("click", () => {
+    updateGuestLocalAvatar("");
+    showToast("Imagen de perfil quitada", true);
+  });
+  document.getElementById("btnGuestAvatarPick")?.addEventListener("click", () => {
+    document.querySelector('.settings-tab[data-settings-tab="devices"]')?.click();
+    els.btnSettings?.click();
+  });
+  refreshAllAvatarsUI();
+})();
 if (els.btnSettings && els.settingsModal) {
-  els.btnSettings.onclick = () => { syncSettingsModalInputs(); populateMediaDevices(); els.settingsModal.classList.remove("hidden"); };
+  els.btnSettings.onclick = () => { syncSettingsModalInputs(); populateMediaDevices(); refreshAllAvatarsUI(); els.settingsModal.classList.remove("hidden"); };
 }
 if (els.btnCloseSettingsModal) els.btnCloseSettingsModal.onclick = closeSettingsModal;
 if (els.btnCfgDone) els.btnCfgDone.onclick = closeSettingsModal;
@@ -5173,6 +5465,13 @@ if (els.cfgMirror) els.cfgMirror.onchange = () => { appSettings.mirrorLocalCam =
   [els.cfgLocalPreviewCompact, "localPreviewCompact"], [els.cfgEnableShortcuts, "enableShortcuts"],
   [els.cfgPushToTalk, "pushToTalk"],
 ].forEach(([el, k]) => { if (el) el.onchange = () => { appSettings[k] = el.checked; saveAppSettings(); }; });
+if (els.cfgQualitySelect) {
+  els.cfgQualitySelect.onchange = () => {
+    appSettings.videoQualityMode = els.cfgQualitySelect.value || "auto";
+    saveAppSettings();
+    evaluateGuestVideoQuality(true);
+  };
+}
 if (els.cfgRecQuality) els.cfgRecQuality.onchange = () => { appSettings.recQuality = els.cfgRecQuality.value || "720p"; saveAppSettings(); };
 [
   [els.cfgTurnUrl, "turnUrl"],
@@ -5255,7 +5554,7 @@ document.addEventListener("keydown", (e) => {
     }
     syncRightCollabUI();
   }
-  else if (k === "f") { e.preventDefault(); if (typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(); }
+  else if (k === "f" && !isGuest) { e.preventDefault(); if (typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(); }
   else if (k === "escape" && els.settingsModal && !els.settingsModal.classList.contains("hidden")) closeSettingsModal();
 });
 document.addEventListener("keyup", (e) => {
@@ -5291,6 +5590,7 @@ function stopCameraEffectPipeline(stopRaw = false) {
 async function attachCameraTrackWithEffect(physicalTrack, enabled = true) {
   stopCameraEffectPipeline(false);
   rawCamTrack = physicalTrack; rawCamTrack.enabled = enabled;
+  if ("contentHint" in rawCamTrack) rawCamTrack.contentHint = "motion";
   const mode = appSettings.camBgEffect || "none";
   if (mode === "none") return rawCamTrack;
   const W = 640, H = 360;
@@ -6543,10 +6843,15 @@ function syncGuestModeRestrictions(isGuestMode) {
   }
   if (hideTopBar && els.recBadge) els.recBadge.style.display = "none";
 
-  // Controles de llamada: invitado no abre pizarra, graba ni genera subtítulos.
+  // Controles de llamada: invitado no abre pizarra, procesos BPMN, graba, subtítulos ni enfoque.
   if (els.btnWhiteboard) els.btnWhiteboard.style.display = isGuestMode ? "none" : "";
+  const bpmnBtn = document.getElementById("btnOpenBpmn");
+  if (bpmnBtn) bpmnBtn.style.display = isGuestMode ? "none" : "";
   if (els.btnRecord) els.btnRecord.style.display = isGuestMode ? "none" : "";
   if (els.btnCaptions) els.btnCaptions.style.display = isGuestMode ? "none" : "";
+  const focusBtn = document.getElementById("btnFocusMode");
+  if (focusBtn) focusBtn.style.display = isGuestMode ? "none" : "";
+  if (isGuestMode && focusModeEnabled && typeof toggleGuestFocusMode === "function") toggleGuestFocusMode(false);
   if (isGuestMode && els.btnRecordPause) els.btnRecordPause.style.display = "none";
 
   // Controles de reunión: ocultar pestaña Reunión (Encuesta, Acta y Asistencia) al invitado.
@@ -6903,6 +7208,9 @@ function saveDocsGuestProfileName() {
       metrics: buildGuestMetrics(),
       peerList: [],
     });
+    if (myAvatarValue) {
+      sendControl({ type: "avatar-sync", from: selfId, name: guestNameValue, avatar: myAvatarValue });
+    }
   }
   showToast("Nombre actualizado", true);
 }
@@ -7563,8 +7871,10 @@ function renderGuestParticipantsModal(force = false) {
   const vTrack = localStream ? localStream.getVideoTracks()[0] : null;
   const selfLabel = guestNameValue || "Invitado";
   rows.push({
+    peerId: selfId,
     name: `${selfLabel} (Tú)`,
     initials: initials(selfLabel),
+    avatar: myAvatarValue,
     role: guestAuthMode === "guest" ? "Invitado" : (selfId === hostPeerId ? "HOST" : (guestModerators.has(selfId) ? "MOD" : "Participante")),
     roleClass: guestAuthMode === "guest" ? "guest" : (selfId === hostPeerId ? "host" : ""),
     hand: localHandRaised,
@@ -7579,6 +7889,7 @@ function renderGuestParticipantsModal(force = false) {
       peerId: id,
       name: name || `Participante ${id.slice(0, 6)}`,
       initials: initials(name || id),
+      avatar: getPeerAvatar(id),
       role: isH ? "HOST" : (isM ? "MOD" : "Participante"),
       roleClass: isH ? "host" : "",
       hand: raisedHandPeers.has(id),
@@ -7599,7 +7910,7 @@ function renderGuestParticipantsModal(force = false) {
     info.className = "participant-info";
     const av = document.createElement("span");
     av.className = "participant-avatar";
-    av.textContent = r.initials;
+    applyAvatarToEl(av, r.name, r.avatar);
     const nm = document.createElement("span");
     nm.className = "participant-name";
     nm.textContent = r.name;
@@ -7706,6 +8017,30 @@ function syncGuestParticipantsUI() {
       shareQuickBtn.setAttribute("aria-expanded", opening ? "true" : "false");
     }
   });
+  function syncGuestShareModeMenuUI() {
+    const mode = appSettings.screenShareMode === "motion" ? "motion" : "detail";
+    shareMenu?.querySelectorAll("[data-share-mode]").forEach((btn) => {
+      const active = btn.dataset.shareMode === mode;
+      btn.classList.toggle("is-selected", active);
+      const ck = btn.querySelector(".dock-share-check");
+      if (ck) ck.textContent = active ? "✓" : "";
+    });
+  }
+  shareMenu?.querySelectorAll("[data-share-mode]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      appSettings.screenShareMode = btn.dataset.shareMode === "motion" ? "motion" : "detail";
+      saveAppSettings();
+      syncGuestShareModeMenuUI();
+      if (screenSender || screenStream) {
+        const sTrack = screenStream?.getVideoTracks?.()[0] || null;
+        applyGuestScreenShareQuality(screenSender, sTrack, guestCurrentQuality).catch(() => { });
+      }
+      showToast(appSettings.screenShareMode === "motion" ? "🎬 Pantalla optimizada para video fluido (30 fps)" : "📄 Pantalla optimizada para texto nítido (15 fps)", true);
+      closeAllDockMenus();
+    });
+  });
+  syncGuestShareModeMenuUI();
   volumeToggleBtn?.addEventListener("click", (e) => {
     e.stopPropagation();
     const opening = volumePop?.classList.contains("hidden");
@@ -8820,6 +9155,7 @@ function syncGuestBreakoutBannerUI(br) {
 
   document.getElementById("btnFocusMode")?.addEventListener("click", (e) => {
     e.preventDefault(); e.stopPropagation();
+    if (guestAuthMode === "guest") return;
     toggleGuestFocusMode();
   });
 
@@ -8997,4 +9333,7 @@ bpmnController = typeof window.initBpmnModeler === "function"
       },
     })
   : null;
-document.getElementById("btnOpenBpmn")?.addEventListener("click", () => bpmnController?.toggle?.());
+document.getElementById("btnOpenBpmn")?.addEventListener("click", () => {
+  if (guestAuthMode === "guest") return;
+  bpmnController?.toggle?.();
+});
