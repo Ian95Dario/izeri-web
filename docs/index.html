@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=83" />
+  <link rel="stylesheet" href="./guest.css?v=92" />
 </head>
 
 <body>
@@ -208,6 +208,8 @@
               <span>Estás compartiendo tu pantalla</span>
             </div>
             <div class="screen-compact-actions">
+              <button id="btnLocalScreenSpotlightCompact" class="pip-btn screen-spot-btn" type="button"
+                style="display:none" title="Destacar tu pantalla para toda la sala">⭐ Destacar</button>
               <button id="btnToggleLocalPreview" class="btn" type="button">Ver vista previa</button>
               <button id="btnCompactStopShare" class="btn danger-btn" type="button">Dejar de compartir</button>
             </div>
@@ -219,6 +221,8 @@
           <div class="video-label">
             <span>Tu pantalla compartida</span>
             <div class="screen-label-actions">
+              <button id="btnLocalScreenSpotlight" class="pip-btn screen-spot-btn" type="button"
+                style="display:none" title="Destacar tu pantalla para toda la sala">⭐ Destacar</button>
               <button id="btnCollapseLocalPreview" class="btn" type="button">Vista compacta</button>
               <span class="tag host">En vivo</span>
             </div>
@@ -1462,8 +1466,8 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./bpmn.js?v=83"></script>
-  <script src="./guest.js?v=83"></script>
+  <script src="./bpmn.js?v=92"></script>
+  <script src="./guest.js?v=92"></script>
 </body>
 
 </html>

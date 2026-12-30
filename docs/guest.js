@@ -154,12 +154,18 @@ const BUILTIN_VIRTUAL_BGS = [
 
 const DEFAULT_REACTION_PRESETS = ["👍", "👏", "❤️", "😂", "🎉", "🙏"];
 const REACTION_THEMES = [
-  { id: "popular", label: "🔥 Populares", emojis: ["👍", "👏", "❤️", "😂", "🎉", "🙏", "🔥", "🚀", "💯", "🤩", "😍", "🙌", "💪", "✨", "🤝", "✅"] },
-  { id: "faces", label: "😊 Caras", emojis: ["😂", "🤩", "😍", "🥳", "😎", "😅", "🤔", "😮", "😢", "🤯", "🥺", "😴", "😇", "🤓", "🫠", "🫡"] },
-  { id: "gestures", label: "👍 Gestos", emojis: ["👍", "👏", "🙏", "🙌", "💪", "🤝", "👀", "🫶", "👌", "✌️", "🤙", "👎", "🙋", "🤦", "🤷", "🫰"] },
-  { id: "hearts", label: "❤️ Corazones", emojis: ["❤️", "🧡", "💛", "💚", "💙", "💜", "💖", "💘", "💝", "❤️‍🔥", "🤗", "🥰", "😘", "💐", "🌹", "✨"] },
-  { id: "party", label: "🎉 Fiesta", emojis: ["🎉", "🎊", "🔥", "🚀", "💯", "🏆", "🥇", "🎯", "⭐", "🌟", "💥", "⚡", "🥂", "🍾", "🎵", "🎈"] },
-  { id: "work", label: "💼 Trabajo", emojis: ["✅", "❌", "💡", "🧠", "📌", "📝", "💻", "☕", "⏰", "📅", "📊", "🔍", "🛠️", "🔒", "📣", "🏁"] },
+  { id: "popular", label: "🔥 Populares", emojis: ["👍", "👏", "❤️", "😂", "🎉", "🙏", "🔥", "🚀", "💯", "🤩", "😍", "🙌", "💪", "✨", "🤝", "✅", "🥳", "😎", "🫶", "⭐", "🤯", "👀", "☕", "🏆", "🤣", "💡", "👌", "🎯", "⚡", "💖", "🫡", "🌟", "📌", "🤔", "💬", "🎊", "💥", "💎", "🌈", "👑"] },
+  { id: "faces", label: "😊 Caras", emojis: ["😂", "🤣", "🤩", "😍", "🥳", "😎", "😅", "😄", "😊", "😇", "🤔", "🤨", "😮", "😲", "🤯", "🥺", "😢", "😭", "😤", "😴", "🤓", "🫠", "🫡", "🤫", "😁", "😆", "😉", "😋", "😜", "🤪", "😏", "😌", "🥱", "😬", "🙄", "😳", "🫣", "🤭", "🤗", "🥶"] },
+  { id: "gestures", label: "👍 Gestos", emojis: ["👍", "👎", "👏", "🙏", "🙌", "💪", "🤝", "👀", "🫶", "👌", "✌️", "🤞", "🤟", "🤙", "👋", "🤚", "✋", "☝️", "👉", "🙋", "🤦", "🤷", "🫰", "🫡", "✊", "👊", "🤛", "🤜", "🖐️", "🖖", "🤌", "🤏", "👈", "👆", "👇", "✍️", "🫂", "🙅", "🙆", "🙇"] },
+  { id: "meeting", label: "🗓️ Reunión", emojis: ["🙋", "✅", "❌", "❓", "❗", "💬", "🗣️", "🤫", "🔇", "🎙️", "🎧", "📷", "🖥️", "⏱️", "⏳", "📌", "📝", "📋", "📅", "🎯", "💡", "🧠", "☕", "🏃", "📢", "🔔", "🔕", "📊", "📈", "📉", "🗂️", "📎", "🔗", "🔐", "🔓", "💻", "⌨️", "🖨️", "📞", "🎥"] },
+  { id: "hearts", label: "❤️ Corazones", emojis: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "🩷", "🩵", "💖", "💗", "💓", "💞", "💘", "💝", "❤️‍🔥", "🤗", "🥰", "😘", "💐", "🌹", "✨", "🩶", "❣️", "💟", "❤️‍🩹", "💌", "💋", "🌸", "🌺", "🌷", "🌼", "🌻", "🫶", "🫂", "🕊️", "🦋", "🌟"] },
+  { id: "party", label: "🎉 Fiesta", emojis: ["🎉", "🎊", "🔥", "🚀", "💯", "🏆", "🥇", "🥈", "🥉", "🎖️", "🎯", "⭐", "🌟", "💫", "💥", "⚡", "🥂", "🍾", "🎵", "🎶", "🎈", "🎁", "🎂", "🪩", "🥳", "🎆", "🎇", "🧨", "🪄", "👑", "🎭", "🎪", "🥁", "🎸", "🎷", "🎺", "🎤", "🎧", "🪅", "🍹"] },
+  { id: "work", label: "💼 Trabajo", emojis: ["✅", "❌", "⚠️", "💡", "🧠", "📌", "📍", "📝", "💻", "⌨️", "🖱️", "📊", "📈", "📉", "🔍", "🛠️", "⚙️", "🔒", "🔑", "📣", "📦", "🚀", "⏰", "🏁", "💼", "📁", "📂", "🗄️", "🧾", "📑", "📐", "📏", "🧮", "🧪", "🔬", "📡", "🔋", "🔌", "💾", "🌐"] },
+  { id: "animals", label: "🐾 Animales", emojis: ["🐶", "🐱", "🦊", "🐼", "🐨", "🦁", "🐯", "🐸", "🐵", "🐧", "🦉", "🦅", "🦋", "🐝", "🐢", "🐙", "🐳", "🐬", "🦄", "🐲", "🦖", "🦩", "🐾", "🪶", "🐻", "🐰", "🐹", "🐭", "🦝", "🐺", "🐴", "🐮", "🐷", "🐤", "🦆", "🦢", "🦜", "🦀", "🐡", "🦈"] },
+  { id: "food", label: "☕ Comida", emojis: ["☕", "🍵", "🧋", "🥤", "🧃", "🥐", "🥯", "🍕", "🍔", "🌮", "🌯", "🍣", "🍜", "🥗", "🍎", "🍓", "🍉", "🍇", "🍪", "🍩", "🍰", "🍫", "🍿", "🥂", "🥨", "🧀", "🥪", "🍟", "🌭", "🥞", "🧇", "🥓", "🍝", "🍛", "🍲", "🥑", "🥭", "🍍", "🧁", "🍦"] },
+  { id: "sports", label: "⚽ Deportes", emojis: ["⚽", "🏀", "🏈", "⚾", "🎾", "🏐", "🏓", "🏸", "🥊", "🥋", "⛳", "🏹", "🎣", "🛹", "🚴", "🏊", "🏃", "🏋️", "🧘", "🎮", "🕹️", "♟️", "🎲", "🏆", "🥎", "🏉", "🎱", "🎳", "🏒", "🏑", "🥍", "🏏", "⛷️", "🏂", "🏄", "🧗", "🤸", "🏅", "🥇", "🧩"] },
+  { id: "nature", label: "🌿 Naturaleza", emojis: ["🌿", "🌱", "🌲", "🌳", "🌴", "🌵", "🌸", "🌺", "🌻", "🌼", "🌷", "🍀", "🍁", "🌞", "🌤️", "🌈", "⛈️", "❄️", "🌊", "🔥", "🌙", "⭐", "🪐", "🌍", "🍂", "🌾", "🪴", "🍄", "🪨", "⛰️", "🌋", "🏝️", "🌅", "🌄", "🌌", "☁️", "🌧️", "⚡", "🌪️", "☄️"] },
+  { id: "symbols", label: "✨ Símbolos", emojis: ["✨", "💯", "🔔", "🔕", "💬", "💭", "🆙", "🆕", "🆗", "🆘", "🔴", "🟢", "🟡", "🔵", "⬆️", "⬇️", "➡️", "⬅️", "🔄", "➕", "➖", "✖️", "✔️", "💎", "🟣", "🟠", "⚪", "⚫", "🔶", "🔷", "🔸", "🔹", "♻️", "✳️", "✴️", "❇️", "ℹ️", "⁉️", "‼️", "♾️"] },
 ];
 const MAX_REACTION_PRESETS = 6;
 const GUEST_PROFILE_REACTIONS_LS_KEY = "pydoit_guest_profile_reactions";
@@ -202,6 +208,8 @@ const remoteCards = new Map();
 const remoteScreens = new Map();
 const peerNames = new Map();
 const peerAvatars = new Map();
+const peerCamOff = new Set();
+let lastSentGuestCamEnabled = null;
 const AVATAR_PRESETS = [
   { id: "cat", emoji: "🐱", bg: "linear-gradient(135deg, #f59e0b, #ea580c)" },
   { id: "fox", emoji: "🦊", bg: "linear-gradient(135deg, #ef4444, #d97706)" },
@@ -220,6 +228,26 @@ function sanitizeAvatarValue(raw) {
   return "";
 }
 let myAvatarValue = sanitizeAvatarValue(localStorage.getItem("pydoit_guest_avatar") || "");
+function isRemoteCamOff(peerId) {
+  return Boolean(peerId && peerCamOff.has(peerId));
+}
+function syncRemoteVideoPlaceholder(peerId, entry) {
+  if (!entry || !entry.placeholder) return;
+  const camOff = isRemoteCamOff(peerId);
+  const v = entry.video;
+  const hasActiveFrames = Boolean(
+    !camOff &&
+    entry.videoStream &&
+    entry.videoTrack &&
+    entry.videoTrack.readyState !== "ended" &&
+    !entry.videoTrack.muted &&
+    v &&
+    v.videoWidth > 0 &&
+    v.videoHeight > 0
+  );
+  entry.placeholder.classList.toggle("hidden", hasActiveFrames);
+  if (v) v.style.opacity = hasActiveFrames ? "" : "0";
+}
 function getPeerAvatar(peerId) {
   if (!peerId) return "";
   if (peerId === selfId) return myAvatarValue;
@@ -228,6 +256,9 @@ function getPeerAvatar(peerId) {
 function applyAvatarToEl(el, displayName, avatarVal) {
   if (!el) return;
   const clean = sanitizeAvatarValue(avatarVal);
+  const cacheKey = `${clean}|${displayName || ""}`;
+  if (el.dataset.avatarKey === cacheKey) return;
+  el.dataset.avatarKey = cacheKey;
   el.textContent = "";
   el.style.background = "";
   el.classList.remove("is-preset");
@@ -245,6 +276,11 @@ function applyAvatarToEl(el, displayName, avatarVal) {
     const img = document.createElement("img");
     img.className = "avatar-img";
     img.alt = "";
+    img.onerror = () => {
+      if (img.parentNode === el) {
+        el.textContent = initials(displayName);
+      }
+    };
     img.src = clean;
     el.appendChild(img);
     return;
@@ -266,9 +302,10 @@ async function compressAvatarFile(file) {
       c.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, px, px);
       return c.toDataURL(mime, q);
     };
-    let out = tryEncode(128, "image/webp", 0.82);
-    if (out.length > 44000 || !out.startsWith("data:image/webp")) out = tryEncode(128, "image/jpeg", 0.8);
-    if (out.length > 44000) out = tryEncode(96, "image/jpeg", 0.72);
+    let out = tryEncode(96, "image/webp", 0.78);
+    if (out.length > 12000 || !out.startsWith("data:image/webp")) out = tryEncode(96, "image/jpeg", 0.72);
+    if (out.length > 12000) out = tryEncode(72, "image/jpeg", 0.62);
+    if (out.length > 12000) out = tryEncode(64, "image/jpeg", 0.5);
     return sanitizeAvatarValue(out);
   } finally { URL.revokeObjectURL(url); }
 }
@@ -284,6 +321,7 @@ function refreshAllAvatarsUI() {
   if (clearBtn) clearBtn.disabled = !myAvatarValue;
   for (const [peerId, entry] of remoteCards.entries()) {
     applyAvatarToEl(entry.avatarCircle, getRemoteDisplayName(peerId), getPeerAvatar(peerId));
+    syncRemoteVideoPlaceholder(peerId, entry);
   }
   document.querySelectorAll("#chatMessages .chat-msg[data-sender-id]").forEach((msgEl) => {
     const avEl = msgEl.querySelector(".chat-msg-avatar");
@@ -426,6 +464,8 @@ const els = {
   btnClearSpotlight: document.getElementById("btnClearSpotlight"),
   localModBar: document.getElementById("localModBar"),
   btnLocalSpotlight: document.getElementById("btnLocalSpotlight"),
+  btnLocalScreenSpotlight: document.getElementById("btnLocalScreenSpotlight"),
+  btnLocalScreenSpotlightCompact: document.getElementById("btnLocalScreenSpotlightCompact"),
   localModTag: document.getElementById("localModTag"),
   cfgSelfIdentityStatus: document.getElementById("cfgSelfIdentityStatus"),
   cfgGuestModeBox: document.getElementById("cfgGuestModeBox"),
@@ -649,24 +689,24 @@ function playReactionSound(emoji) {
       }
       return;
     }
-    if (["🎉", "🥳", "🎊", "✨", "🚀", "🔥", "💯", "🏆"].includes(e)) {
+    if (["🎉", "🥳", "🎊", "✨", "🚀", "🔥", "💯", "🏆", "🥇", "🥂", "🌟", "💥", "🎈", "🪩"].includes(e)) {
       playToneStep(ctx, 523.25, 0, 0.11, 0.06, "triangle");
       playToneStep(ctx, 659.25, 0.06, 0.11, 0.06, "triangle");
       playToneStep(ctx, 783.99, 0.12, 0.12, 0.06, "triangle");
       playToneStep(ctx, 1046.5, 0.18, 0.22, 0.07, "sine");
       return;
     }
-    if (["❤️", "🫶", "😍", "🤩", "🥰", "💖", "🙏"].includes(e)) {
+    if (["❤️", "🧡", "💛", "💚", "💙", "💜", "🩷", "🩵", "🫶", "😍", "🤩", "🥰", "💖", "💗", "💞", "🙏", "💐", "🌹"].includes(e)) {
       playToneStep(ctx, 698.46, 0, 0.16, 0.06, "sine");
       playToneStep(ctx, 880, 0.07, 0.24, 0.065, "sine");
       return;
     }
-    if (["😂", "🤣", "😅", "😜"].includes(e)) {
+    if (["😂", "🤣", "😅", "😜", "😄"].includes(e)) {
       playToneStep(ctx, 520, 0, 0.08, 0.06, "triangle", 780);
       playToneStep(ctx, 620, 0.08, 0.11, 0.06, "triangle", 940);
       return;
     }
-    if (["👎", "😢", "🤦", "⚠️"].includes(e)) {
+    if (["👎", "😢", "😭", "🤦", "⚠️", "❌", "🆘"].includes(e)) {
       playToneStep(ctx, 392, 0, 0.12, 0.055, "sine", 330);
       playToneStep(ctx, 311, 0.1, 0.18, 0.055, "sine", 247);
       return;
@@ -781,12 +821,17 @@ function teardownPeerConnection() {
   screenAudioSender = null;
   hostPeerId = "";
 
-  for (const entry of remoteCards.values()) entry.card.remove();
+  for (const entry of remoteCards.values()) {
+    if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
+    entry.card.remove();
+  }
   remoteCards.clear();
   for (const entry of remoteScreens.values()) entry.card.remove();
   remoteScreens.clear();
   peerNames.clear();
   peerAvatars.clear();
+  peerCamOff.clear();
+  lastSentGuestCamEnabled = null;
   knownGuestPeerIds = null;
   latestSharedNotesText = "";
   latestSharedNotesList = [];
@@ -868,6 +913,15 @@ function setupPeerConnection(extraTurnList = []) {
       setJoinError("");
       setJoinStatus("");
       showToast("Conectado a la llamada");
+      unlockAllAudio();
+      for (const delay of [400, 1500]) {
+        setTimeout(() => {
+          if (pc && controlDC && controlDC.readyState === "open") {
+            sendControl({ type: "request-keyframe", from: selfId, targetId: "" });
+            unlockAllAudio();
+          }
+        }, delay);
+      }
     } else if (st === "connecting") {
       els.connBadge.textContent = "Conectando...";
     } else if (st === "disconnected") {
@@ -940,14 +994,19 @@ function setupPeerConnection(extraTurnList = []) {
     for (const t of localStream.getTracks()) {
       const sender = pc.addTrack(t, localStream);
       if (t.kind === "audio") audioSender = sender;
-      if (t.kind === "video") videoSender = sender;
+      if (t.kind === "video") {
+        videoSender = sender;
+        const tr = pc.getTransceivers?.().find((x) => x.sender === sender);
+        preferTransceiverCodecs(tr, false);
+      }
     }
   }
   if (!audioSender) {
     pc.addTransceiver("audio", { direction: "recvonly" });
   }
   if (!videoSender) {
-    pc.addTransceiver("video", { direction: "recvonly" });
+    const vTr = pc.addTransceiver("video", { direction: "recvonly" });
+    preferTransceiverCodecs(vTr, false);
   }
   if (screenStream) {
     const st = screenStream.getVideoTracks()[0];
@@ -979,6 +1038,9 @@ function wireControlChannel(dc) {
     if (myAvatarValue) {
       sendControl({ type: "avatar-sync", from: selfId, name: guestNameValue, avatar: myAvatarValue });
     }
+    const camEnabledNow = Boolean(localStream && localStream.getVideoTracks()[0]?.enabled);
+    lastSentGuestCamEnabled = camEnabledNow;
+    sendControl({ type: "cam-state", from: selfId, enabled: camEnabledNow });
     if (screenStream) {
       const st = screenStream.getVideoTracks()[0];
       if (st) {
@@ -1048,8 +1110,10 @@ function wireControlChannel(dc) {
           let removedAny = false;
           for (const [id, entry] of remoteCards.entries()) {
             if (!activeSet.has(id)) {
+              if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
               entry.card.remove();
               remoteCards.delete(id);
+              peerCamOff.delete(id);
               removeRemoteScreen(id);
               removedAny = true;
             }
@@ -1197,6 +1261,15 @@ function wireControlChannel(dc) {
         } else if (cm.text === "admitted") {
           els.waitingGuestOverlay?.classList.add("hidden");
           showToast("✅ El anfitrión te admitió a la sala", true);
+          unlockAllAudio();
+          for (const delay of [400, 1500]) {
+            setTimeout(() => {
+              if (pc && controlDC && controlDC.readyState === "open") {
+                sendControl({ type: "request-keyframe", from: selfId, targetId: "" });
+                unlockAllAudio();
+              }
+            }, delay);
+          }
         } else if (cm.text === "rejected") {
           els.waitingGuestOverlay?.classList.add("hidden");
           showToast("✕ El anfitrión rechazó la solicitud de entrada", true);
@@ -1376,6 +1449,14 @@ function wireControlChannel(dc) {
         }
         break;
 
+      case "cam-state":
+        if (cm.from && cm.from !== selfId && typeof cm.enabled === "boolean") {
+          if (cm.enabled) peerCamOff.delete(cm.from);
+          else peerCamOff.add(cm.from);
+          syncRemoteVideoPlaceholder(cm.from, remoteCards.get(cm.from));
+        }
+        break;
+
       case "room-closed":
         returnGuestToLogin("El Host cerró la sala. Regresando al inicio de sesión.");
         break;
@@ -1426,7 +1507,11 @@ async function handleControlSDP(cm) {
     showToast("Error renegociando conexión WebRTC: " + (err?.message || err), true);
   }
   if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
-    renegotiateWithHost().catch(() => { });
+    setTimeout(() => {
+      if (pendingRenegotiate && !makingOffer && pc && pc.signalingState === "stable") {
+        renegotiateWithHost().catch(() => { });
+      }
+    }, 30);
   }
 }
 
@@ -1903,18 +1988,39 @@ function attachRemoteTrack(peerId, track) {
   if (!entry) entry = createRemoteCard(peerId);
 
   if (track.kind === "video") {
+    if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
+    entry.videoTrack = track;
     entry.videoStream = new MediaStream([track]);
     entry.video.srcObject = entry.videoStream;
-    entry.video.onplaying = () => entry.placeholder.classList.add("hidden");
+    const syncPlaceholder = () => syncRemoteVideoPlaceholder(peerId, entry);
+    entry.video.onloadeddata = syncPlaceholder;
+    entry.video.onplaying = syncPlaceholder;
+    entry.video.onresize = syncPlaceholder;
     entry.video.play().catch(() => { });
-    if (!track.muted) entry.placeholder.classList.add("hidden");
+    syncPlaceholder();
     if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
-    track.onunmute = () => {
-      entry.placeholder.classList.add("hidden");
+    let kfTries = 0;
+    entry.kfTimer = setInterval(() => {
+      if (!entry.video.isConnected || entry.video.videoWidth > 0 || isRemoteCamOff(peerId) || track.readyState === "ended" || kfTries >= 8) {
+        clearInterval(entry.kfTimer);
+        entry.kfTimer = null;
+        return;
+      }
+      kfTries += 1;
       entry.video.play().catch(() => { });
+      sendControl({ type: "request-keyframe", from: selfId, targetId: peerId });
+    }, 1200);
+    track.onunmute = () => {
+      entry.video.srcObject = entry.videoStream;
+      entry.video.play().catch(() => { });
+      syncPlaceholder();
     };
-    track.onmute = () => entry.placeholder.classList.remove("hidden");
-    track.onended = () => entry.placeholder.classList.remove("hidden");
+    track.onmute = syncPlaceholder;
+    track.onended = () => {
+      if (entry.kfTimer) { clearInterval(entry.kfTimer); entry.kfTimer = null; }
+      entry.videoTrack = null;
+      syncPlaceholder();
+    };
   } else if (track.kind === "audio") {
     entry.audioStream = new MediaStream([track]);
     entry.audio.srcObject = entry.audioStream;
@@ -2011,10 +2117,25 @@ function attachRemoteScreen(ownerId, track) {
     btnScreenPip.textContent = "⧉ Flotante";
     btnScreenPip.onclick = (e) => { e.stopPropagation(); toggleVideoPiP(video); };
     if (!document.pictureInPictureEnabled) btnScreenPip.style.display = "none";
+    const btnScreenSpot = document.createElement("button");
+    btnScreenSpot.type = "button";
+    btnScreenSpot.className = "pip-btn screen-spot-btn";
+    btnScreenSpot.textContent = "⭐ Destacar";
+    btnScreenSpot.title = "Destacar esta pantalla para toda la sala";
+    btnScreenSpot.style.display = canGuestModerate() ? "inline-flex" : "none";
+    btnScreenSpot.onclick = (e) => {
+      e.stopPropagation();
+      const spotKey = `${ownerId}-screen`;
+      const next = spotlightPeerId === spotKey ? "" : spotKey;
+      spotlightPeerId = next; spotlightByName = next ? guestNameValue : "";
+      syncGuestModerationUI();
+      refreshStageLayout();
+      sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: next, modAction: "spotlight" });
+    };
     const tag = document.createElement("span");
     tag.className = "tag host";
     tag.textContent = "Pantalla";
-    rightWrap.append(volWrap, btnScreenPip, tag);
+    rightWrap.append(volWrap, btnScreenSpot, btnScreenPip, tag);
     label.append(titleEl, rightWrap);
     card.append(viewport, audioEl, label);
 
@@ -2026,7 +2147,7 @@ function attachRemoteScreen(ownerId, track) {
       refreshStageLayout();
     };
     els.videoGrid.prepend(card);
-    entry = { card, video, audioEl, titleEl, audioStream: null, controller, screenVol: 1.0 };
+    entry = { card, video, audioEl, titleEl, btnSpot: btnScreenSpot, audioStream: null, controller, screenVol: 1.0 };
     entry.applyVol = () => {
       const hiddenByBr = typeof isPeerHiddenByGuestBreakout === "function" && isPeerHiddenByGuestBreakout(ownerId);
       const vol = masterVolume * (entry.screenVol ?? 1.0);
@@ -2104,6 +2225,11 @@ function removeRemoteScreen(ownerId) {
     entry.card.remove();
     remoteScreens.delete(ownerId);
     screenControllers.delete(ownerId);
+    if (spotlightPeerId === `${ownerId}-screen`) {
+      spotlightPeerId = "";
+      spotlightByName = "";
+      if (typeof syncGuestModerationUI === "function") syncGuestModerationUI();
+    }
     refreshStageLayout();
   }
 }
@@ -2124,7 +2250,17 @@ function unlockAllAudio() {
   for (const e of remoteScreens.values()) {
     if (e.audioEl && e.audioStream) e.audioEl.play().catch(() => { blocked = true; });
   }
-  if (!blocked) els.btnUnlockAudio.style.display = "none";
+  if (!blocked && els.btnUnlockAudio) els.btnUnlockAudio.style.display = "none";
+}
+
+for (const evName of ["pointerdown", "keydown", "touchstart"]) {
+  window.addEventListener(evName, () => {
+    const hasBlockedBtn = els.btnUnlockAudio && els.btnUnlockAudio.style.display !== "none";
+    const ctxSuspended = sharedRemoteAudioAnalyserCtx && sharedRemoteAudioAnalyserCtx.state === "suspended";
+    if (hasBlockedBtn || ctxSuspended || remoteCards.size > 0 || remoteScreens.size > 0) {
+      unlockAllAudio();
+    }
+  }, { passive: true });
 }
 
 function getGuestBreakoutRoom() {
@@ -2269,6 +2405,10 @@ function syncLocalMediaUI() {
   }
   els.btnCamLabel.textContent = camOn ? "Apagar cámara" : "Encender cámara";
   els.localAvatar.classList.toggle("hidden", camOn);
+  if (controlDC && controlDC.readyState === "open" && lastSentGuestCamEnabled !== camOn) {
+    lastSentGuestCamEnabled = camOn;
+    sendControl({ type: "cam-state", from: selfId, enabled: camOn });
+  }
   refreshAllAvatarsUI();
   els.localLabel.textContent = `${guestNameValue} (Tú)`;
   els.localLabel.title = guestEmailValue || "";
@@ -2428,6 +2568,34 @@ function buildVideoConstraints() {
   if (appSettings.camDeviceId) c.deviceId = { exact: appSettings.camDeviceId };
   return c;
 }
+async function attachLocalTrackToPeer(kind, track, stream) {
+  if (!pc) return false;
+  const trans = pc.getTransceivers().find(
+    (t) => !t.stopped && !t.sender?.track && (t.receiver?.track?.kind === kind || t.sender?.track?.kind === kind)
+  );
+  if (trans) {
+    await trans.sender.replaceTrack(track);
+    if (kind === "audio") audioSender = trans.sender;
+    if (kind === "video") {
+      videoSender = trans.sender;
+      preferTransceiverCodecs(trans, false);
+    }
+    const curDir = trans.currentDirection || trans.direction;
+    if (trans.direction !== "sendrecv" && trans.direction !== "sendonly") {
+      trans.direction = "sendrecv";
+    }
+    return curDir !== "sendrecv" && curDir !== "sendonly";
+  }
+  const sender = pc.addTrack(track, stream);
+  if (kind === "audio") audioSender = sender;
+  if (kind === "video") {
+    videoSender = sender;
+    const tr = pc.getTransceivers?.().find((t) => t.sender === sender);
+    preferTransceiverCodecs(tr, false);
+  }
+  return true;
+}
+
 async function startMic() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: buildAudioConstraints(), video: false });
   if (!localStream) localStream = new MediaStream();
@@ -2435,15 +2603,8 @@ async function startMic() {
   localStream.addTrack(track);
   els.localVideo.srcObject = localStream;
   startMicMeter(localStream);
-  if (pc) {
-    const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === "audio" && !t.sender.track && t.direction !== "recvonly");
-    if (trans) {
-      await trans.sender.replaceTrack(track);
-      audioSender = trans.sender;
-    } else {
-      audioSender = pc.addTrack(track, localStream);
-      await renegotiateWithHost();
-    }
+  if (await attachLocalTrackToPeer("audio", track, localStream)) {
+    await renegotiateWithHost();
   }
   syncLocalMediaUI();
 }
@@ -2455,34 +2616,20 @@ async function startCam() {
     video: buildVideoConstraints(),
   });
   if (!localStream) localStream = new MediaStream();
-  let addedNew = false;
+  let needsRenegotiate = false;
   for (const track of stream.getTracks()) {
     let outTrack = track;
     if (track.kind === "video") {
       outTrack = await attachCameraTrackWithEffect(track, true);
     }
     localStream.addTrack(outTrack);
-    if (pc) {
-      const trans = pc.getTransceivers().find((t) => t.receiver.track?.kind === track.kind && !t.sender.track && t.direction !== "recvonly");
-      if (trans) {
-        await trans.sender.replaceTrack(outTrack);
-        if (track.kind === "audio") audioSender = trans.sender;
-        if (track.kind === "video") { videoSender = trans.sender; preferTransceiverCodecs(trans, true); }
-      } else {
-        const sender = pc.addTrack(outTrack, localStream);
-        if (track.kind === "audio") audioSender = sender;
-        if (track.kind === "video") {
-          videoSender = sender;
-          const tr = pc.getTransceivers?.().find((t) => t.sender === sender);
-          preferTransceiverCodecs(tr, true);
-        }
-        addedNew = true;
-      }
+    if (await attachLocalTrackToPeer(track.kind, outTrack, localStream)) {
+      needsRenegotiate = true;
     }
   }
   els.localVideo.srcObject = localStream;
   startMicMeter(localStream);
-  if (addedNew) await renegotiateWithHost();
+  if (needsRenegotiate) await renegotiateWithHost();
   evaluateGuestVideoQuality(true);
   syncLocalMediaUI();
 }
@@ -3226,15 +3373,20 @@ function refreshStageLayout() {
   els.stageSection.classList.toggle("single-tile", layoutCards.length <= 1);
 
   let featured = null;
-  const globalSpotCard = spotlightPeerId
-    ? (spotlightPeerId === selfId ? els.localCard : remoteCards.get(spotlightPeerId)?.card)
-    : null;
+  const globalSpotCard = !spotlightPeerId ? null : (
+    spotlightPeerId.endsWith("-screen")
+      ? (() => {
+        const ownerId = spotlightPeerId.slice(0, -"-screen".length);
+        return ownerId === selfId ? els.localScreenCard : remoteScreens.get(ownerId)?.card;
+      })()
+      : (spotlightPeerId === selfId ? els.localCard : remoteCards.get(spotlightPeerId)?.card)
+  );
   if (pinnedCardEl && layoutCards.includes(pinnedCardEl)) {
     featured = pinnedCardEl;
-  } else if (fullScreenCards.length > 0) {
-    featured = fullScreenCards[0];
   } else if (globalSpotCard && layoutCards.includes(globalSpotCard)) {
     featured = globalSpotCard;
+  } else if (fullScreenCards.length > 0) {
+    featured = fullScreenCards[0];
   } else {
     featured =
       layoutCards.find((c) => c.classList.contains("roulette-winner")) ||
@@ -5564,6 +5716,11 @@ window.addEventListener("blur", releaseGuestPushToTalk);
 
 if (els.btnPiP) {
   els.btnPiP.onclick = () => {
+    if (spotlightPeerId && spotlightPeerId.endsWith("-screen")) {
+      const ownerId = spotlightPeerId.slice(0, -"-screen".length);
+      const spotScr = ownerId === selfId ? els.localScreenVideo : remoteScreens.get(ownerId)?.video;
+      if (spotScr && spotScr.srcObject) { toggleVideoPiP(spotScr); return; }
+    }
     const activeScreen = Array.from(remoteScreens.values()).find((e) => e.video && e.stream);
     if (activeScreen) { toggleVideoPiP(activeScreen.video); return; }
     const spotEntry = spotlightPeerId && remoteCards.get(spotlightPeerId);
@@ -5656,21 +5813,30 @@ async function attachCameraTrackWithEffect(physicalTrack, enabled = true) {
       bgSamples.push([pixels[iL], pixels[iL + 1], pixels[iL + 2]], [pixels[iR], pixels[iR + 1], pixels[iR + 2]]);
     }
     const md = maskImgData.data;
+    let maxLuma = 0;
     for (let i = 0; i < SW * SH; i++) {
-      const p4 = i * 4, r = pixels[p4], g = pixels[p4 + 1], b = pixels[p4 + 2];
-      let minDist = 999;
-      for (let s = 0; s < bgSamples.length; s++) {
-        const ref = bgSamples[s];
-        const dist = Math.abs(r - ref[0]) + Math.abs(g - ref[1]) + Math.abs(b - ref[2]);
-        if (dist < minDist) minDist = dist;
+      const p4 = i * 4;
+      const luma = (pixels[p4] + pixels[p4 + 1] + pixels[p4 + 2]) / 3;
+      if (luma > maxLuma) maxLuma = luma;
+    }
+    const frameDark = maxLuma < 20;
+    for (let i = 0; i < SW * SH; i++) {
+      let target = 0;
+      if (!frameDark) {
+        const p4 = i * 4, r = pixels[p4], g = pixels[p4 + 1], b = pixels[p4 + 2];
+        let minDist = 999;
+        for (let s = 0; s < bgSamples.length; s++) {
+          const ref = bgSamples[s];
+          const dist = Math.abs(r - ref[0]) + Math.abs(g - ref[1]) + Math.abs(b - ref[2]);
+          if (dist < minDist) minDist = dist;
+        }
+        const colorFg = Math.max(0, Math.min(1, (minDist - 26) / 62));
+        const prior = portraitPrior[i];
+        const weighted = colorFg * (0.65 + 0.55 * prior);
+        target = Math.max(0, Math.min(1, (weighted - 0.16) / 0.52));
       }
-      const colorFg = Math.max(0, Math.min(1, (minDist - 38) / 72));
-      const prior = portraitPrior[i];
-      let target;
-      if (prior >= 0.78) target = Math.max(0.88, Math.min(1, 0.75 + colorFg * 0.25));
-      else if (prior > 0.14) target = Math.max(0, Math.min(1, prior * 0.62 + colorFg * 0.58 - 0.14));
-      else target = colorFg > 0.72 ? (colorFg - 0.62) * 1.4 : 0;
       emaMask[i] = emaPrimed ? emaMask[i] * 0.55 + target * 0.45 : target;
+      const p4 = i * 4;
       md[p4] = 255; md[p4 + 1] = 255; md[p4 + 2] = 255;
       md[p4 + 3] = Math.round(Math.max(0, Math.min(1, emaMask[i])) * 255);
     }
@@ -6977,12 +7143,39 @@ function syncGuestModerationUI() {
   }
   if (els.btnLocalSpotlight) els.btnLocalSpotlight.classList.toggle("is-active", spotlightPeerId === selfId);
   if (els.localCard) els.localCard.classList.toggle("is-global-spotlight", spotlightPeerId === selfId);
+  const localScreenSpotKey = `${selfId}-screen`;
+  const isLocalScreenSpot = spotlightPeerId === localScreenSpotKey;
+  if (els.localScreenCard) els.localScreenCard.classList.toggle("is-global-spotlight", isLocalScreenSpot);
+  for (const btn of [els.btnLocalScreenSpotlight, els.btnLocalScreenSpotlightCompact]) {
+    if (!btn) continue;
+    btn.style.display = canMod ? "inline-flex" : "none";
+    btn.classList.toggle("is-active", isLocalScreenSpot);
+    btn.textContent = isLocalScreenSpot ? "⭐ Destacada" : "⭐ Destacar";
+  }
+  for (const [ownerId, entry] of remoteScreens.entries()) {
+    const scrSpot = spotlightPeerId === `${ownerId}-screen`;
+    entry.card?.classList.toggle("is-global-spotlight", scrSpot);
+    if (entry.btnSpot) {
+      entry.btnSpot.style.display = canMod ? "inline-flex" : "none";
+      entry.btnSpot.classList.toggle("is-active", scrSpot);
+      entry.btnSpot.textContent = scrSpot ? "⭐ Destacada" : "⭐ Destacar";
+    }
+  }
 
   if (els.spotlightBanner && els.spotlightBannerText) {
     if (spotlightPeerId) {
-      const tName = spotlightPeerId === selfId ? `${guestNameValue} (Tú)` : getRemoteDisplayName(spotlightPeerId);
+      let targetDesc = "";
+      if (spotlightPeerId.endsWith("-screen")) {
+        const ownerId = spotlightPeerId.slice(0, -"-screen".length);
+        targetDesc = ownerId === selfId
+          ? "Tu pantalla compartida está destacada para toda la sala"
+          : `La pantalla de ${getRemoteDisplayName(ownerId)} está destacada para toda la sala`;
+      } else {
+        const tName = spotlightPeerId === selfId ? `${guestNameValue} (Tú)` : getRemoteDisplayName(spotlightPeerId);
+        targetDesc = `${tName} está destacado para toda la sala`;
+      }
       const by = spotlightByName ? ` (por ${spotlightByName})` : "";
-      els.spotlightBannerText.textContent = `⭐ ${tName} está destacado para toda la sala${by}`;
+      els.spotlightBannerText.textContent = `⭐ ${targetDesc}${by}`;
       els.spotlightBanner.style.display = "flex";
       if (els.btnClearSpotlight) els.btnClearSpotlight.style.display = canMod ? "inline-flex" : "none";
     } else {
@@ -7066,6 +7259,17 @@ if (els.btnLocalSpotlight) {
     sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: next, modAction: "spotlight" });
   };
 }
+const toggleGuestLocalScreenSpotlight = (e) => {
+  e.stopPropagation();
+  const spotKey = `${selfId}-screen`;
+  const next = spotlightPeerId === spotKey ? "" : spotKey;
+  spotlightPeerId = next; spotlightByName = next ? guestNameValue : "";
+  syncGuestModerationUI();
+  refreshStageLayout();
+  sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: next, modAction: "spotlight" });
+};
+if (els.btnLocalScreenSpotlight) els.btnLocalScreenSpotlight.onclick = toggleGuestLocalScreenSpotlight;
+if (els.btnLocalScreenSpotlightCompact) els.btnLocalScreenSpotlightCompact.onclick = toggleGuestLocalScreenSpotlight;
 if (els.btnClearSpotlight) {
   els.btnClearSpotlight.onclick = () => {
     spotlightPeerId = ""; spotlightByName = "";
@@ -7211,6 +7415,9 @@ function saveDocsGuestProfileName() {
     if (myAvatarValue) {
       sendControl({ type: "avatar-sync", from: selfId, name: guestNameValue, avatar: myAvatarValue });
     }
+    const camEnabledNow = Boolean(localStream && localStream.getVideoTracks()[0]?.enabled);
+    lastSentGuestCamEnabled = camEnabledNow;
+    sendControl({ type: "cam-state", from: selfId, enabled: camEnabledNow });
   }
   showToast("Nombre actualizado", true);
 }
