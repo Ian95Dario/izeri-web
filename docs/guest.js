@@ -176,7 +176,7 @@ const GUEST_PROFILE_ROOMS_LS_KEY = "pydoit_guest_profile_rooms";
 const MAX_GUEST_SAVED_ROOMS = 20;
 
 const meetingMinutes = [], liveCaptionsLog = [];
-let speechRec = null, captionsEnabled = false, interimCaptionText = "", captionErrorText = "", isTranscriptPanelOpen = false;
+let captionsController = null, isTranscriptPanelOpen = false;
 let guestCountdownEndsAtMs = 0;
 let guestCountdownPausedSec = 0;
 let guestCountdownBy = "";
@@ -192,7 +192,7 @@ const DEFAULT_SETTINGS = {
   recQuality: "720p", recIncludeWatermark: false, recIncludeCursors: true,
   notifyToasts: true, notifySound: false, reactionSounds: true,
   doorSounds: true, countdownWarn: true, followPresenter: false,
-  captionLang: "es-MX",
+  captionLang: "es-MX", captionEngine: "auto", captionSttUrl: "", captionSttModel: "", captionSttKey: "",
   screenFitDefault: "contain", localPreviewCompact: true, videoQualityMode: "auto", screenShareMode: "detail", enableShortcuts: true, pushToTalk: true,
   turnUrl: "", turnUser: "", turnPass: "",
 };
@@ -438,6 +438,11 @@ const els = {
   btnCfgDone: document.getElementById("btnCfgDone"),
   cfgCamBgEffect: document.getElementById("cfgCamBgEffect"),
   cfgCaptionLang: document.getElementById("cfgCaptionLang"),
+  cfgCaptionEngine: document.getElementById("cfgCaptionEngine"),
+  cfgCaptionSttPreset: document.getElementById("cfgCaptionSttPreset"),
+  cfgCaptionSttUrl: document.getElementById("cfgCaptionSttUrl"),
+  cfgCaptionSttModel: document.getElementById("cfgCaptionSttModel"),
+  cfgCaptionSttKey: document.getElementById("cfgCaptionSttKey"),
   localSignalBars: document.getElementById("localSignalBars"),
   countdownBanner: document.getElementById("countdownBanner"),
   countdownBannerText: document.getElementById("countdownBannerText"),
@@ -466,6 +471,8 @@ const els = {
   btnLocalSpotlight: document.getElementById("btnLocalSpotlight"),
   btnLocalScreenSpotlight: document.getElementById("btnLocalScreenSpotlight"),
   btnLocalScreenSpotlightCompact: document.getElementById("btnLocalScreenSpotlightCompact"),
+  btnWbSpotlight: document.getElementById("btnWbSpotlight"),
+  btnBpmnSpotlight: document.getElementById("btnBpmnSpotlight"),
   localModTag: document.getElementById("localModTag"),
   cfgSelfIdentityStatus: document.getElementById("cfgSelfIdentityStatus"),
   cfgGuestModeBox: document.getElementById("cfgGuestModeBox"),
@@ -784,8 +791,8 @@ function returnGuestToLogin(reason) {
   guestManualTeardown = true;
   teardownPeerConnection();
   guestManualTeardown = false;
-  if (typeof captionsEnabled !== "undefined" && captionsEnabled && typeof stopLiveCaptions === "function") {
-    stopLiveCaptions();
+  if (captionsController?.isEnabled()) {
+    captionsController.stopLiveCaptions();
   }
   if (typeof closeSettingsModal === "function") closeSettingsModal();
   els.layoutModal?.classList.add("hidden");
@@ -843,9 +850,7 @@ function teardownPeerConnection() {
   guestRouletteState = { active: false };
   guestBreakoutState = { active: false, mainCode: "", rooms: [], durationSec: 0, endsAt: 0, members: {} };
   if (typeof syncGuestBreakoutVisibility === "function") syncGuestBreakoutVisibility();
-  roomCaptionsActive = false;
-  lastRemoteCaptionSpeaker = null;
-  if (!captionsEnabled && typeof stopGuestSpeechRecognizerEngine === "function") stopGuestSpeechRecognizerEngine();
+  captionsController?.resetRoomState();
   bpmnController?.reset?.();
   try { micMonitorTrack?.stop(); } catch (_) { }
   micMonitorTrack = null;
@@ -1114,6 +1119,7 @@ function wireControlChannel(dc) {
               entry.card.remove();
               remoteCards.delete(id);
               peerCamOff.delete(id);
+              captionsController?.removePeer(id);
               removeRemoteScreen(id);
               removedAny = true;
             }
@@ -1216,11 +1222,15 @@ function wireControlChannel(dc) {
         break;
 
       case "caption":
-        handleIncomingCaption(cm);
+        captionsController?.handleIncomingCaption(cm);
+        break;
+
+      case "caption-status":
+        captionsController?.handleIncomingCaptionStatus(cm);
         break;
 
       case "caption-sync":
-        if (typeof syncGuestRoomCaptionsState === "function") syncGuestRoomCaptionsState(Boolean(cm.enabled));
+        captionsController?.syncRoomCaptionsState(Boolean(cm.enabled), true);
         break;
 
       case "file":
@@ -2040,6 +2050,7 @@ function attachRemoteTrack(peerId, track) {
       tryPlayAudio();
     };
     attachRemoteAudioSpeakerDetector(entry, track);
+    captionsController?.syncDirectAudioSttMonitors();
   }
 }
 
@@ -2072,7 +2083,7 @@ function attachRemoteAudioSpeakerDetector(entry, track) {
       const isSpeaking = peak > 0.05;
       entry.card.classList.toggle("speaking", isSpeaking);
       if (isSpeaking && entry.peerId) {
-        lastRemoteCaptionSpeaker = { id: entry.peerId, name: getRemoteDisplayName(entry.peerId), at: Date.now() };
+        captionsController?.noteRemoteSpeaker(entry.peerId, getRemoteDisplayName(entry.peerId));
       }
     }, 180);
   } catch (_) { }
@@ -2607,6 +2618,8 @@ async function startMic() {
     await renegotiateWithHost();
   }
   syncLocalMediaUI();
+  captionsController?.syncDirectAudioSttMonitors();
+  captionsController?.maybeEnsureBackgroundSpeechCaptions();
 }
 
 async function startCam() {
@@ -2632,6 +2645,8 @@ async function startCam() {
   if (needsRenegotiate) await renegotiateWithHost();
   evaluateGuestVideoQuality(true);
   syncLocalMediaUI();
+  captionsController?.syncDirectAudioSttMonitors();
+  captionsController?.maybeEnsureBackgroundSpeechCaptions();
 }
 
 function startMicMeter(stream) {
@@ -2691,7 +2706,7 @@ function startMicMeter(stream) {
       els.localMicBar.style.width = `${pct}%`;
       if (els.cfgMicMeterBar) els.cfgMicMeterBar.style.width = `${pct}%`;
       if (els.prejoinMicBar) els.prejoinMicBar.style.width = `${pct}%`;
-      if (pct > 12) lastLocalSpeakingAt = Date.now();
+      if (pct > 12) captionsController?.noteLocalSpeaking();
       els.localCard?.classList.toggle("speaking", pct > 12);
       requestAnimationFrame(tick);
     };
@@ -2712,6 +2727,8 @@ els.btnMic.onclick = async () => {
     } else {
       aTrack.enabled = !aTrack.enabled;
       syncLocalMediaUI();
+      captionsController?.syncDirectAudioSttMonitors();
+      if (aTrack.enabled) captionsController?.maybeEnsureBackgroundSpeechCaptions();
     }
   } catch (err) {
     showToast("No se pudo abrir el micrófono: " + err.message);
@@ -3374,6 +3391,8 @@ function refreshStageLayout() {
 
   let featured = null;
   const globalSpotCard = !spotlightPeerId ? null : (
+    spotlightPeerId === "whiteboard" ? els.whiteboardCard :
+    spotlightPeerId === "bpmn" ? document.getElementById("bpmnCard") :
     spotlightPeerId.endsWith("-screen")
       ? (() => {
         const ownerId = spotlightPeerId.slice(0, -"-screen".length);
@@ -4220,6 +4239,12 @@ function setWhiteboardVisible(visible, broadcast = false) {
   refreshStageLayout();
   syncWhiteboardLockUI();
   if (broadcast) sendWhiteboardOp({ action: visible ? "open" : "close" });
+  if (!visible && broadcast && spotlightPeerId === "whiteboard" && canGuestModerate()) {
+    spotlightPeerId = ""; spotlightByName = "";
+    syncGuestModerationUI();
+    refreshStageLayout();
+    sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: "", modAction: "spotlight" });
+  }
 }
 
 function handleIncomingWhiteboard(cm) {
@@ -5450,6 +5475,11 @@ function syncSettingsModalInputs() {
   if (els.cfgMirror) els.cfgMirror.checked = appSettings.mirrorLocalCam !== false;
   if (typeof syncVirtualBgPickerUI === "function") syncVirtualBgPickerUI();
   if (els.cfgCaptionLang) els.cfgCaptionLang.value = appSettings.captionLang || "es-MX";
+  if (els.cfgCaptionEngine) els.cfgCaptionEngine.value = appSettings.captionEngine || "auto";
+  if (els.cfgCaptionSttUrl) els.cfgCaptionSttUrl.value = appSettings.captionSttUrl || "";
+  if (els.cfgCaptionSttModel) els.cfgCaptionSttModel.value = appSettings.captionSttModel || "";
+  if (els.cfgCaptionSttKey) els.cfgCaptionSttKey.value = appSettings.captionSttKey || "";
+  captionsController?.syncCaptionSttSettingsUI();
   if (els.cfgQualitySelect) els.cfgQualitySelect.value = appSettings.videoQualityMode || "auto";
   if (els.cfgJoinMicAuto) els.cfgJoinMicAuto.checked = Boolean(appSettings.joinMicAuto);
   if (els.cfgJoinCamAuto) els.cfgJoinCamAuto.checked = Boolean(appSettings.joinCamAuto);
@@ -6737,16 +6767,21 @@ function renderCaptionBar() {
   if (!els.captionBar) return;
   const wrap = document.getElementById("captionLinesWrap") || els.captionBar;
   const now = Date.now(), recent = liveCaptionsLog.filter((c) => now - c.ts < 8500).slice(-2);
-  if (!captionsEnabled && recent.length === 0 && !interimCaptionText) {
+  const st = captionsController ? captionsController.getBarState() : { enabled: false, directStt: false, lang: appSettings.captionLang || "es-MX", errorText: "", interimText: "", interimAuthor: "", unsupportedPeers: "" };
+  if (!st.enabled && recent.length === 0 && !st.interimText) {
     els.captionBar.style.display = "none"; wrap.innerHTML = ""; return;
   }
   els.captionBar.style.display = "flex"; wrap.innerHTML = "";
-  if (recent.length === 0 && !interimCaptionText) {
+  if (recent.length === 0 && !st.interimText) {
     const statusLine = document.createElement("div");
-    statusLine.className = "caption-status-hint" + (captionErrorText ? " is-error" : "");
-    statusLine.textContent = captionErrorText
-      ? `⚠️ ${captionErrorText}`
-      : `💬 Subtítulos en vivo escuchando (${speechRec?.lang || appSettings.captionLang || "es-MX"})… Habla para ver el texto aquí.`;
+    statusLine.className = "caption-status-hint" + (st.errorText ? " is-error" : "");
+    if (st.errorText) {
+      statusLine.textContent = `⚠️ ${st.errorText}`;
+    } else if (st.directStt) {
+      statusLine.textContent = `🎙️ Whisper STT escuchando audio directo por participante (${appSettings.captionLang || "es-MX"})…`;
+    } else {
+      statusLine.textContent = `💬 Subtítulos escuchando (${st.lang})${st.unsupportedPeers ? ` · Sin soporte WebSpeech en: ${st.unsupportedPeers}` : ""}…`;
+    }
     wrap.appendChild(statusLine);
   } else {
     for (const c of recent) {
@@ -6754,141 +6789,52 @@ function renderCaptionBar() {
       author.className = "caption-line-author"; author.textContent = `${c.name}:`;
       line.append(author, document.createTextNode(c.text)); wrap.appendChild(line);
     }
-    if (interimCaptionText) {
+    if (st.interimText) {
       const line = document.createElement("div"); line.className = "caption-line interim";
-      const author = document.createElement("span"); author.className = "caption-line-author"; author.textContent = `${interimCaptionAuthor || guestNameValue}:`;
-      line.append(author, document.createTextNode(interimCaptionText)); wrap.appendChild(line);
+      const author = document.createElement("span"); author.className = "caption-line-author"; author.textContent = `${st.interimAuthor || guestNameValue}:`;
+      line.append(author, document.createTextNode(st.interimText)); wrap.appendChild(line);
     }
   }
   renderTranscriptPanel();
 }
 setInterval(() => { if (els.captionBar && els.captionBar.style.display !== "none") renderCaptionBar(); }, 1500);
 
-let lastLocalSpeakingAt = 0;
-let lastRemoteCaptionSpeaker = null;
-let roomCaptionsActive = false;
-let interimCaptionAuthor = "";
-
-function resolveGuestCaptionSpeaker() {
-  const aTrack = localStream?.getAudioTracks()[0] || null;
-  const localUnmuted = Boolean(aTrack && aTrack.enabled);
-  const now = Date.now();
-  const localSpokeRecently = localUnmuted && (now - lastLocalSpeakingAt < 2600);
-  if (!localSpokeRecently && lastRemoteCaptionSpeaker && (now - lastRemoteCaptionSpeaker.at < 3500)) {
-    return { id: lastRemoteCaptionSpeaker.id, name: lastRemoteCaptionSpeaker.name, isRemote: true };
-  }
-  return { id: selfId, name: guestNameValue, isRemote: false };
-}
-
-function shouldEmitGuestCaptionResult(spk) {
-  const aTrack = localStream?.getAudioTracks()[0] || null;
-  const localUnmuted = Boolean(aTrack && aTrack.enabled);
-  if (!captionsEnabled && roomCaptionsActive) return localUnmuted;
-  if (!localUnmuted && peerNames.size > 0) return Boolean(spk?.isRemote);
-  return true;
-}
-
-function syncGuestRoomCaptionsState(enabled) {
-  const next = Boolean(enabled);
-  if (next === roomCaptionsActive && !(next && !speechRec)) return;
-  roomCaptionsActive = next;
-  if (next && !captionsEnabled && !speechRec) startGuestSpeechRecognizerEngine(true);
-  else if (!next && !captionsEnabled && speechRec) stopGuestSpeechRecognizerEngine();
-}
-
-function handleIncomingCaption(cm) {
-  if (!cm?.text) return;
-  captionErrorText = "";
-  const name = cm.from === selfId ? `${guestNameValue} (Tú)` : (cm.name || getRemoteDisplayName(cm.from));
-  liveCaptionsLog.push({ name, text: cm.text, ts: cm.ts || Date.now() });
-  if (liveCaptionsLog.length > 40) liveCaptionsLog.shift();
-  recordMeetingMinute(cm.ts || Date.now(), "caption", name, cm.text); renderCaptionBar();
-}
-
-function stopGuestSpeechRecognizerEngine() {
-  interimCaptionText = "";
-  interimCaptionAuthor = "";
-  if (speechRec) { try { speechRec.onend = null; speechRec.stop(); } catch (_) { } speechRec = null; }
-}
-
-function startGuestSpeechRecognizerEngine(backgroundMode = false) {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    if (!backgroundMode) showToast("Tu navegador no soporta subtítulos por voz (usa Chrome/Edge)", true);
-    return false;
-  }
-  if (speechRec) return true;
-  try {
-    captionErrorText = "";
-    speechRec = new SR(); speechRec.lang = appSettings.captionLang || "es-MX";
-    speechRec.continuous = true; speechRec.interimResults = true;
-    speechRec.onresult = (event) => {
-      captionErrorText = "";
-      let interim = "";
-      const spk = resolveGuestCaptionSpeaker();
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i], tr = (res[0]?.transcript || "").trim(); if (!tr) continue;
-        if (res.isFinal) {
-          if (shouldEmitGuestCaptionResult(spk)) {
-            const ts = Date.now();
-            handleIncomingCaption({ from: spk.id, name: spk.name, text: tr, ts });
-            sendControl({ type: "caption", from: spk.id, name: spk.name, text: tr, ts });
-          }
-        } else interim += (interim ? " " : "") + tr;
-      }
-      if (captionsEnabled && shouldEmitGuestCaptionResult(spk)) {
-        interimCaptionText = interim;
-        interimCaptionAuthor = spk.name;
-        renderCaptionBar();
-      }
-    };
-    speechRec.onerror = (ev) => {
-      if (backgroundMode && !captionsEnabled) { stopGuestSpeechRecognizerEngine(); return; }
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        captionErrorText = "Permiso de micrófono o servicio de voz bloqueado por el navegador.";
-        stopLiveCaptions(); showToast("Permite acceso al micrófono para subtítulos", true);
-      } else if (ev.error === "network") {
-        captionErrorText = "Este navegador no pudo conectarse al servicio de reconocimiento de voz (usa Google Chrome o Edge con internet).";
-        renderCaptionBar();
-      } else if (ev.error === "audio-capture") {
-        captionErrorText = "No se detectó micrófono disponible para transcripción.";
-        renderCaptionBar();
-      }
-    };
-    speechRec.onend = () => { if ((captionsEnabled || roomCaptionsActive) && speechRec) { try { speechRec.start(); } catch (_) { } } };
-    speechRec.start();
-    return true;
-  } catch (err) {
-    speechRec = null;
-    if (!backgroundMode) showToast("No se pudo iniciar subtítulos: " + err.message, true);
-    return false;
-  }
-}
-
-function startLiveCaptions() {
-  captionsEnabled = true;
-  if (!startGuestSpeechRecognizerEngine(false)) {
-    captionsEnabled = false; renderCaptionBar(); return;
-  }
-  els.btnCaptions?.classList.add("is-sharing");
-  if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = "Subtítulos ON";
-  renderCaptionBar();
-  showToast("💬 Subtítulos en vivo activados");
-  if (canGuestModerate()) {
-    roomCaptionsActive = true;
-    sendControl({ type: "caption-sync", from: selfId, name: guestNameValue, enabled: true });
-  }
-}
-function stopLiveCaptions() {
-  captionsEnabled = false; captionErrorText = "";
-  stopGuestSpeechRecognizerEngine();
-  els.btnCaptions?.classList.remove("is-sharing");
-  if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = "Subtítulos"; renderCaptionBar();
-  if (canGuestModerate() && roomCaptionsActive) {
-    roomCaptionsActive = false;
-    sendControl({ type: "caption-sync", from: selfId, name: guestNameValue, enabled: false });
-  }
-}
+captionsController = typeof window.createIzeriCaptions === "function"
+  ? window.createIzeriCaptions({
+      proxyUrl: "",
+      getSettings: () => appSettings,
+      selfId: () => selfId,
+      selfName: () => guestNameValue,
+      getPeerName: (id) => getRemoteDisplayName(id),
+      hasOtherPeers: () => peerNames.size > 0,
+      getLocalStream: () => localStream,
+      getRemoteAudioEntries: () => Array.from(remoteCards.entries()).map(([id, entry]) => ({ id, name: getRemoteDisplayName(id), audioStream: entry.audioStream })),
+      canModerate: () => canGuestModerate(),
+      sendCaption: (speakerId, speakerName, text, ts) => {
+        captionsController.handleIncomingCaption({ from: speakerId, name: speakerName, text, ts });
+        sendControl({ type: "caption", from: speakerId, name: speakerName, text, ts });
+      },
+      sendCaptionSync: (enabled) => {
+        sendControl({ type: "caption-sync", from: selfId, name: guestNameValue, enabled });
+      },
+      sendCaptionStatus: (status) => {
+        if (controlDC && controlDC.readyState === "open") {
+          try { sendControl({ type: "caption-status", from: selfId, name: guestNameValue, text: status }); } catch (_) { }
+        }
+      },
+      pushLogAndMinute: (name, text, ts) => {
+        liveCaptionsLog.push({ name, text, ts });
+        if (liveCaptionsLog.length > 40) liveCaptionsLog.shift();
+        recordMeetingMinute(ts, "caption", name, text);
+      },
+      onRender: renderCaptionBar,
+      onToggleUI: (active) => {
+        els.btnCaptions?.classList.toggle("is-sharing", active);
+        if (els.btnCaptionsLabel) els.btnCaptionsLabel.textContent = active ? "Subtítulos ON" : "Subtítulos";
+      },
+      showToast: (msg, isErr) => showToast(msg, !!isErr),
+    })
+  : null;
 document.getElementById("btnToggleTranscript")?.addEventListener("click", (e) => {
   e.stopPropagation(); if (guestAuthMode === "guest") return;
   isTranscriptPanelOpen = !isTranscriptPanelOpen; renderTranscriptPanel();
@@ -6912,12 +6858,9 @@ document.getElementById("btnDownloadTranscript")?.addEventListener("click", () =
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   showToast("💾 Transcripción descargada (.txt)", false);
 });
-if (els.btnCaptions) els.btnCaptions.onclick = () => { if (guestAuthMode === "guest") return; if (captionsEnabled) stopLiveCaptions(); else startLiveCaptions(); };
-if (els.cfgCaptionLang) {
-  els.cfgCaptionLang.onchange = () => {
-    appSettings.captionLang = els.cfgCaptionLang.value || "es-MX"; saveAppSettings();
-    if (captionsEnabled) { stopLiveCaptions(); startLiveCaptions(); }
-  };
+if (els.btnCaptions) els.btnCaptions.onclick = () => { if (guestAuthMode === "guest") return; if (captionsController?.isEnabled()) captionsController.stopLiveCaptions(); else captionsController?.startLiveCaptions(); };
+if (captionsController && typeof window.bindIzeriCaptionSettings === "function") {
+  window.bindIzeriCaptionSettings(els, () => appSettings, saveAppSettings, captionsController);
 }
 if (els.btnExportMinutes) {
   els.btnExportMinutes.onclick = (e) => {
@@ -7048,8 +6991,8 @@ function syncGuestModeRestrictions(isGuestMode) {
     if (typeof isRecordingActive !== "undefined" && isRecordingActive && typeof stopRecording === "function") {
       stopRecording();
     }
-    if (typeof captionsEnabled !== "undefined" && captionsEnabled && typeof stopLiveCaptions === "function") {
-      stopLiveCaptions();
+    if (captionsController?.isEnabled()) {
+      captionsController.stopLiveCaptions();
     }
   }
 
@@ -7161,11 +7104,34 @@ function syncGuestModerationUI() {
       entry.btnSpot.textContent = scrSpot ? "⭐ Destacada" : "⭐ Destacar";
     }
   }
+  const isWbSpot = spotlightPeerId === "whiteboard";
+  if (els.whiteboardCard) els.whiteboardCard.classList.toggle("is-global-spotlight", isWbSpot);
+  if (els.btnWbSpotlight) {
+    els.btnWbSpotlight.style.display = canMod ? "inline-flex" : "none";
+    els.btnWbSpotlight.classList.toggle("is-active", isWbSpot);
+    els.btnWbSpotlight.textContent = isWbSpot ? "⭐ Destacada" : "⭐ Destacar";
+  }
+  const bpmnCardElSpot = document.getElementById("bpmnCard");
+  const isBpmnSpot = spotlightPeerId === "bpmn";
+  if (bpmnCardElSpot) bpmnCardElSpot.classList.toggle("is-global-spotlight", isBpmnSpot);
+  if (els.btnBpmnSpotlight) {
+    els.btnBpmnSpotlight.style.display = canMod ? "inline-flex" : "none";
+    els.btnBpmnSpotlight.classList.toggle("is-active", isBpmnSpot);
+    els.btnBpmnSpotlight.textContent = isBpmnSpot ? "⭐ Destacada" : "⭐ Destacar";
+  }
+  if (window._lastGuestSpotId !== spotlightPeerId) {
+    window._lastGuestSpotId = spotlightPeerId;
+    if (spotlightPeerId) pinnedCardEl = null;
+  }
 
   if (els.spotlightBanner && els.spotlightBannerText) {
     if (spotlightPeerId) {
       let targetDesc = "";
-      if (spotlightPeerId.endsWith("-screen")) {
+      if (spotlightPeerId === "whiteboard") {
+        targetDesc = "La pizarra está destacada para toda la sala";
+      } else if (spotlightPeerId === "bpmn") {
+        targetDesc = "El diagrama de procesos (BPMN) está destacado para toda la sala";
+      } else if (spotlightPeerId.endsWith("-screen")) {
         const ownerId = spotlightPeerId.slice(0, -"-screen".length);
         targetDesc = ownerId === selfId
           ? "Tu pantalla compartida está destacada para toda la sala"
@@ -7270,6 +7236,17 @@ const toggleGuestLocalScreenSpotlight = (e) => {
 };
 if (els.btnLocalScreenSpotlight) els.btnLocalScreenSpotlight.onclick = toggleGuestLocalScreenSpotlight;
 if (els.btnLocalScreenSpotlightCompact) els.btnLocalScreenSpotlightCompact.onclick = toggleGuestLocalScreenSpotlight;
+const toggleGuestToolSpotlight = (key) => (e) => {
+  e.stopPropagation();
+  const next = spotlightPeerId === key ? "" : key;
+  spotlightPeerId = next; spotlightByName = next ? guestNameValue : "";
+  if (next) pinnedCardEl = null;
+  syncGuestModerationUI();
+  refreshStageLayout();
+  sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: next, modAction: "spotlight" });
+};
+if (els.btnWbSpotlight) els.btnWbSpotlight.onclick = toggleGuestToolSpotlight("whiteboard");
+if (els.btnBpmnSpotlight) els.btnBpmnSpotlight.onclick = toggleGuestToolSpotlight("bpmn");
 if (els.btnClearSpotlight) {
   els.btnClearSpotlight.onclick = () => {
     spotlightPeerId = ""; spotlightByName = "";
@@ -9529,7 +9506,14 @@ bpmnController = typeof window.initBpmnModeler === "function"
       notify: (msg) => showToast(msg, true),
       onVisibilityChange: (visible, card) => {
         if (visible) pinnedCardEl = card;
-        else if (pinnedCardEl === card) pinnedCardEl = null;
+        else {
+          if (pinnedCardEl === card) pinnedCardEl = null;
+          if (spotlightPeerId === "bpmn" && canGuestModerate()) {
+            spotlightPeerId = ""; spotlightByName = "";
+            syncGuestModerationUI();
+            sendControl({ type: "moderate", from: selfId, name: guestNameValue, targetId: "", modAction: "spotlight" });
+          }
+        }
         document.getElementById("btnOpenBpmn")?.classList.toggle("is-sharing", visible);
         refreshStageLayout();
         syncGuestDockMoreDot();

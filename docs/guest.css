@@ -497,7 +497,8 @@ body {
   color: #fff;
 }
 
-.pip-btn.screen-spot-btn.is-active {
+.pip-btn.screen-spot-btn.is-active,
+.screen-tool-btn.screen-spot-btn.is-active {
   background: rgba(245, 158, 11, 0.25);
   border-color: #f59e0b;
   color: #fde68a;

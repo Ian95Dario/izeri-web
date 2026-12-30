@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="./icon.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./guest.css?v=92" />
+  <link rel="stylesheet" href="./guest.css?v=95" />
 </head>
 
 <body>
@@ -246,6 +246,8 @@
                     title="Restablecer zoom al 100% y centrar">100%</button>
                   <button id="btnWbZoomIn" class="screen-tool-btn" type="button" title="Acercar (+)">➕</button>
                 </div>
+                <button id="btnWbSpotlight" class="screen-tool-btn screen-spot-btn" type="button"
+                  style="display:none" title="Destacar pizarra para toda la sala">⭐ Destacar</button>
                 <button id="btnWbFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
                 <button id="btnWbClose" class="screen-tool-btn" type="button"
                   title="Cerrar pizarra (Host/Moderador)">✕</button>
@@ -408,6 +410,8 @@
                   <button id="btnBpmnExportPdf" class="screen-tool-btn" type="button"
                     title="Descargar diagrama en PDF">📕 .pdf</button>
                 </div>
+                <button id="btnBpmnSpotlight" class="screen-tool-btn screen-spot-btn" type="button"
+                  style="display:none" title="Destacar diagrama de procesos para toda la sala">⭐ Destacar</button>
                 <button id="btnBpmnFs" class="screen-tool-btn" type="button" title="Pantalla completa">⛶</button>
                 <button id="btnBpmnClose" class="screen-tool-btn" type="button" title="Cerrar BPMN">✕</button>
               </div>
@@ -1354,7 +1358,37 @@
             <option value="es-MX">Español (Latinoamérica / México)</option>
             <option value="es-ES">Español (España)</option>
             <option value="en-US">Inglés (EE. UU.)</option>
+            <option value="pt-BR">Portugués (Brasil)</option>
+            <option value="fr-FR">Francés</option>
           </select>
+          <label for="cfgCaptionEngine" style="margin-top:8px">Motor de transcripción</label>
+          <select id="cfgCaptionEngine">
+            <option value="auto">Automático (Navegador o Whisper si está configurado)</option>
+            <option value="browser">Solo navegador (SpeechRecognition mejorado)</option>
+            <option value="whisper">Audio directo por participante (Whisper / Deepgram)</option>
+          </select>
+          <div id="cfgCaptionSttFields" class="cfg-subgroup" style="margin-top:8px;display:none">
+            <div class="cfg-subhead">🎙️ Transcripción directa (funciona con audífonos y cualquier navegador)</div>
+            <label for="cfgCaptionSttPreset">Proveedor rápido</label>
+            <select id="cfgCaptionSttPreset">
+              <option value="custom">Personalizado</option>
+              <option value="whispercpp">Whisper.cpp local (http://127.0.0.1:8080/inference)</option>
+              <option value="openai">OpenAI Whisper</option>
+              <option value="groq">Groq Whisper (ultra rápido)</option>
+              <option value="deepgram">Deepgram Nova-2</option>
+            </select>
+            <label for="cfgCaptionSttUrl" style="margin-top:6px">Endpoint STT (URL)</label>
+            <input id="cfgCaptionSttUrl" type="url" autocomplete="off"
+              placeholder="http://127.0.0.1:8080/inference o https://api.openai.com/v1/audio/transcriptions" />
+            <div class="form-grid" style="margin-top:6px;margin-bottom:0">
+              <label>Modelo (opcional)
+                <input id="cfgCaptionSttModel" type="text" autocomplete="off" placeholder="whisper-1" />
+              </label>
+              <label>API Key (vacío si es local)
+                <input id="cfgCaptionSttKey" type="password" autocomplete="new-password" placeholder="sk-... / gsk_..." />
+              </label>
+            </div>
+          </div>
         </div>
         <hr class="cfg-sep" />
         <label for="cfgScreenFit">Modo por defecto al ver pantalla compartida</label>
@@ -1466,8 +1500,9 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="./nostr-crypto.js"></script>
-  <script src="./bpmn.js?v=92"></script>
-  <script src="./guest.js?v=92"></script>
+  <script src="./bpmn.js?v=95"></script>
+  <script src="./captions-stt.js?v=95"></script>
+  <script src="./guest.js?v=95"></script>
 </body>
 
 </html>
