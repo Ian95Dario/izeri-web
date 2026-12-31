@@ -2649,8 +2649,19 @@ async function startCam() {
   captionsController?.maybeEnsureBackgroundSpeechCaptions();
 }
 
+let micMeterAudioCtx = null;
+let micMeterRafId = 0;
+
 function startMicMeter(stream) {
   if (!stream.getAudioTracks().length) return;
+  if (micMeterRafId) {
+    cancelAnimationFrame(micMeterRafId);
+    micMeterRafId = 0;
+  }
+  if (micMeterAudioCtx) {
+    try { micMeterAudioCtx.close().catch(() => { }); } catch (_) { }
+    micMeterAudioCtx = null;
+  }
   try { micMonitorTrack?.stop(); } catch (_) { }
   micMonitorTrack = null;
   mutedSpeakStreak = 0;
@@ -2665,6 +2676,7 @@ function startMicMeter(stream) {
       }
     }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    micMeterAudioCtx = ctx;
     const meterStream = micMonitorTrack ? new MediaStream([micMonitorTrack]) : stream;
     const src = ctx.createMediaStreamSource(meterStream);
     const analyser = ctx.createAnalyser();
@@ -2672,7 +2684,7 @@ function startMicMeter(stream) {
     src.connect(analyser);
     const data = new Uint8Array(analyser.frequencyBinCount);
     const tick = () => {
-      if (!localStream) return;
+      if (!localStream || micMeterAudioCtx !== ctx) return;
       const t = localStream.getAudioTracks()[0];
       analyser.getByteTimeDomainData(data);
       let peak = 0;
@@ -2699,7 +2711,7 @@ function startMicMeter(stream) {
             mutedSpeakStreak = 0;
           }
         }
-        requestAnimationFrame(tick);
+        micMeterRafId = requestAnimationFrame(tick);
         return;
       }
       mutedSpeakStreak = 0;
@@ -2708,7 +2720,7 @@ function startMicMeter(stream) {
       if (els.prejoinMicBar) els.prejoinMicBar.style.width = `${pct}%`;
       if (pct > 12) captionsController?.noteLocalSpeaking();
       els.localCard?.classList.toggle("speaking", pct > 12);
-      requestAnimationFrame(tick);
+      micMeterRafId = requestAnimationFrame(tick);
     };
     tick();
   } catch (_) { }
